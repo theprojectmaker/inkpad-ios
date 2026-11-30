@@ -29,13 +29,29 @@ enum Transcriber {
   }
 
   static func run(_ path: String, done: @escaping (Result<[[String: Any]], Error>) -> Void) {
+    let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.intValue ?? 0
+    guard size > 2048 else { fail("That recording has no sound in it, so there's nothing to turn into text.", done); return }
+    // On the iPad first (no internet, no length limit). If its speech model isn't there, ask Apple's servers.
+    attempt(path, onDevice: true) { result in
+      if case .success(let l) = result, !l.isEmpty { done(result); return }
+      attempt(path, onDevice: false) { second in
+        switch second {
+        case .success(let l) where l.isEmpty: fail("No words were found in that recording.", done)
+        default: done(second)
+        }
+      }
+    }
+  }
+
+  private static func attempt(_ path: String, onDevice: Bool, done: @escaping (Result<[[String: Any]], Error>) -> Void) {
     SFSpeechRecognizer.requestAuthorization { status in
       DispatchQueue.main.async {
         guard status == .authorized else { fail("Allow Speech Recognition for Quill in Settings to make a transcript.", done); return }
         guard let r = SFSpeechRecognizer(), r.isAvailable else { fail("Speech recognition isn't available right now.", done); return }
+        if onDevice && !r.supportsOnDeviceRecognition { done(.success([])); return }
         let req = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: path))
         req.shouldReportPartialResults = false
-        if r.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
+        req.requiresOnDeviceRecognition = onDevice
         req.addsPunctuation = true
         lines = []
         task?.cancel()

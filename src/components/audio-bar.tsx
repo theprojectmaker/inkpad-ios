@@ -78,26 +78,40 @@ export function useNoteAudio(noteId: string, onError: (msg: string) => void) {
     return work;
   }, [onError]);
 
+  /** Playback is heard out loud, and with the iPad on silent (the default mutes it). Never while recording. */
+  const loud = useCallback(async () => {
+    if (recRef.current) return;
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+  }, []);
+  useEffect(() => { loud(); }, [loud]);
+
   const load = useCallback((r: Recording) => {
     if (loaded?.id === r.id) return;
-    player.replace({ uri: fsx.uri(notePath(noteId, r.file)) });
+    const path = notePath(noteId, r.file);
+    if (Platform.OS !== 'web' && fsx.size(path) < 2048) onError(fsx.exists(path) ? "That recording has no sound in it. It didn't save properly, so it can't be played." : "That recording's sound file is missing from this iPad.");
+    loud();
+    player.replace({ uri: fsx.uri(path) });
     player.setPlaybackRate(rate);
     setLoaded(r);
-  }, [loaded, player, rate, noteId]);
+  }, [loaded, player, rate, noteId, onError, loud]);
 
   const unload = useCallback(() => { try { player.pause(); } catch {} setLoaded(null); }, [player]);
 
   const toggle = useCallback(() => {
     if (!loaded) return;
-    if (status.playing) player.pause();
-    else {
-      if (status.duration > 0 && status.currentTime >= status.duration - 0.2) player.seekTo(0);
-      player.play();
-    }
-  }, [loaded, status.playing, status.duration, status.currentTime, player]);
+    if (status.playing) { player.pause(); return; }
+    loud().then(() => {
+      try {
+        // The player lost the file (it does after a recording takes over the sound): give it back.
+        if (!status.isLoaded) { player.replace({ uri: fsx.uri(notePath(noteId, loaded.file)) }); player.setPlaybackRate(rate); }
+        if (status.duration > 0 && status.currentTime >= status.duration - 0.2) player.seekTo(0);
+        player.play();
+      } catch (e) { onError("Couldn't play that recording: " + String((e as Error)?.message ?? e)); }
+    });
+  }, [loaded, status.playing, status.isLoaded, status.duration, status.currentTime, player, loud, noteId, rate, onError]);
 
   const seek = useCallback((ms: number) => { player.seekTo(Math.max(0, ms / 1000)); }, [player]);
-  const play = useCallback(() => { try { player.play(); } catch {} }, [player]);
+  const play = useCallback(() => { loud().then(() => { try { player.play(); } catch {} }); }, [player, loud]);
 
   const cycleRate = useCallback(() => {
     const next = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
@@ -174,8 +188,11 @@ export function AudioBar({ audio, noteId, recs, toNotes, panelOpen, onPanel, onS
   const recording = !!audio.rec;
 
   // Opens on the newest recording.
+  const had = useRef(recs.length);
   useEffect(() => {
-    if (!recording && !cur && recs.length) audio.load(recs[recs.length - 1]);
+    const grew = recs.length > had.current;
+    had.current = recs.length;
+    if (!recording && recs.length && (!cur || grew)) audio.load(recs[recs.length - 1]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recs.length, recording]);
 

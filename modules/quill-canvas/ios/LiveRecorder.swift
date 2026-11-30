@@ -20,6 +20,8 @@ final class LiveRecorder {
   private var running = false
   private var note = ""
   private var micLost = false
+  private var fileURL: URL?
+  private var reopened = false
 
   private var recognizer: SFSpeechRecognizer?
   private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -54,11 +56,13 @@ final class LiveRecorder {
   private func begin(path: String, speechAllowed: Bool) throws {
     if running { cleanUp() }
     let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+    // The iPad's own microphone, always. A headset's mic (AirPods) is phone-call quality, and its low sample
+    // rate made the sound file refuse every piece of sound: no time counted, nothing saved, no words.
+    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
     try session.setActive(true)
 
     lock.lock()
-    frames = 0; level = 0; paused = false; note = ""; micLost = false
+    frames = 0; level = 0; paused = false; note = ""; micLost = false; reopened = false
     lines = []; partials = [:]; lastSegments = [:]; failures = 0
     lock.unlock()
 
@@ -91,15 +95,23 @@ final class LiveRecorder {
   }
 
   private func prepareFile(_ url: URL, _ f: AVAudioFormat) throws {
-    let settings: [String: Any] = [
+    fileURL = url
+    format = f
+    rate = f.sampleRate
+    // A bit rate the encoder accepts at this sample rate; if it still says no, let it choose its own.
+    let perChannel = f.sampleRate >= 44_100 ? 96_000 : f.sampleRate >= 22_050 ? 48_000 : 24_000
+    do { file = try openFile(url, f, bitRate: perChannel * Int(max(1, min(2, f.channelCount)))) }
+    catch { file = try openFile(url, f, bitRate: nil) }
+  }
+
+  private func openFile(_ url: URL, _ f: AVAudioFormat, bitRate: Int?) throws -> AVAudioFile {
+    var settings: [String: Any] = [
       AVFormatIDKey: kAudioFormatMPEG4AAC,
       AVSampleRateKey: f.sampleRate,
       AVNumberOfChannelsKey: f.channelCount,
-      AVEncoderBitRateKey: 96_000,
     ]
-    file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: f.commonFormat, interleaved: f.isInterleaved)
-    format = f
-    rate = f.sampleRate
+    if let bitRate { settings[AVEncoderBitRateKey] = bitRate }
+    return try AVAudioFile(forWriting: url, settings: settings, commonFormat: f.commonFormat, interleaved: f.isInterleaved)
   }
 
   func stop(done: @escaping ([String: Any]) -> Void) {
@@ -129,7 +141,10 @@ final class LiveRecorder {
       self.tasks = [:]
       self.partials = [:]
       self.lock.unlock()
-      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      let session = AVAudioSession.sharedInstance()
+      try? session.setActive(false, options: .notifyOthersOnDeactivation)
+      // Back to plain playback, so the recording plays out loud (and with the iPad on silent).
+      try? session.setCategory(.playback, mode: .default, options: [])
       done(["dur": ms, "lines": out])
     }
   }
@@ -188,9 +203,24 @@ final class LiveRecorder {
   private func take(_ buffer: AVAudioPCMBuffer) {
     lock.lock(); defer { lock.unlock() }
     guard !paused, let file else { return }
-    do { try file.write(from: buffer) } catch { note = "Couldn't save some of the sound."; return }
-    frames += Int64(buffer.frameLength)
+    // The words don't wait on the file: a problem saving must not also lose the transcript.
     request?.append(buffer)
+    do { try file.write(from: buffer) } catch {
+      // Nothing saved yet and the encoder refused: open the file again with its own settings and carry on.
+      if frames == 0, !reopened, let url = fileURL, let f = format {
+        reopened = true
+        self.file = nil
+        try? FileManager.default.removeItem(at: url)
+        if let again = try? openFile(url, f, bitRate: nil), (try? again.write(from: buffer)) != nil {
+          self.file = again
+          frames += Int64(buffer.frameLength)
+          return
+        }
+      }
+      note = "The sound isn't being saved: (error.localizedDescription). Stop and start again."
+      return
+    }
+    frames += Int64(buffer.frameLength)
     if let d = buffer.floatChannelData?[0], buffer.frameLength > 0 {
       var sum: Float = 0
       for i in 0..<Int(buffer.frameLength) { sum += d[i] * d[i] }
