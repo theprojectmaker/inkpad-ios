@@ -233,7 +233,10 @@ extension QuillCanvasView {
   /// The picture page `i` already has, when new strokes on top are all it's missing.
   private func pictureBase(_ i: Int, scale k: CGFloat) -> (seq: UInt32, image: CGImage)? {
     guard let pic = inkPictures[specs[i].id], let image = pic.image, document.onlyAdded(inkArea(i), since: pic.version) else { return nil }
-    guard abs(CGFloat(image.width) - inkArea(i).width * k) <= 2 else { return nil }   // made at another sharpness
+    // Only a picture with exactly the pixels a new one would have: it's copied dot for dot, so adding to it
+    // again and again never softens it. (Made at another sharpness, it's drawn from nothing instead.)
+    let want = inkArea(i).width * k
+    guard image.width == Int(want.rounded(.up)) || image.width == Int(want.rounded()) else { return nil }
     return (pic.seq, image)
   }
 
@@ -247,7 +250,9 @@ extension QuillCanvasView {
     fmt.scale = k
     fmt.opaque = false
     return UIGraphicsImageRenderer(size: f.size, format: fmt).image { c in
-      UIImage(cgImage: base.image).draw(in: CGRect(origin: .zero, size: f.size))
+      c.cgContext.interpolationQuality = .none
+      UIImage(cgImage: base.image, scale: k, orientation: .up).draw(at: .zero)
+      c.cgContext.interpolationQuality = .default
       InkRaster.draw(fresh, rect: f, in: c.cgContext)
     }.cgImage
   }
