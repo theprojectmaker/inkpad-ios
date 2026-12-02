@@ -412,6 +412,7 @@ final class QuillCanvasView: ExpoView, UIScrollViewDelegate, UITextViewDelegate,
     ink.onSettled = { [weak self] in self?.syncInk() }
     NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self, !self.zoomPreviewing else { return }
+      GestureLog.add("memory warning: pictures and triangles dropped")
       // Everything here can be made again; being closed by the system for memory can't be undone.
       self.inkPictures = [:]
       self.inkPatch = nil
@@ -420,6 +421,7 @@ final class QuillCanvasView: ExpoView, UIScrollViewDelegate, UITextViewDelegate,
       self.ink.releasePictures()
       self.ink.releaseMeshes()
     }
+    GestureLog.watchStalls()
     let palm = PalmWatch(target: nil, action: nil)
     palm.owner = self
     palm.cancelsTouchesInView = false

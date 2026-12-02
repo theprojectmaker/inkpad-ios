@@ -679,6 +679,27 @@ enum GestureLog {
     }
   }
 
+  /// Notes every time the app stops answering for more than half a second while it's in use, so a freeze
+  /// shows up in the report next to what was going on just before it.
+  private static var watchingStalls = false
+  static func watchStalls() {
+    if watchingStalls { return }
+    watchingStalls = true
+    let q = DispatchQueue(label: "quill.stalls", qos: .utility)
+    func ping() {
+      q.asyncAfter(deadline: .now() + 0.5) {
+        let sent = CACurrentMediaTime()
+        DispatchQueue.main.async {
+          let late = CACurrentMediaTime() - sent
+          // In the background the app is paused, which isn't a freeze.
+          if late > 0.5 && late < 60 && UIApplication.shared.applicationState == .active { add(String(format: "app stalled %.1f s", late)) }
+          ping()
+        }
+      }
+    }
+    ping()
+  }
+
   /// While a pinch runs, notes any screen update that came late.
   static var watching = false {
     didSet {

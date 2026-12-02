@@ -84,8 +84,15 @@ enum PageArt {
       img.draw(in: r)
       UIGraphicsPopContext()
     }
+    // A page is drawn tile by tile, and dotted or squared paper has well over a thousand marks: only the
+    // ones in this tile are drawn, and a colour is worked out once, not once per mark.
+    let clip = ctx.boundingBoxOfClipPath
+    var lastHex = "", lastColor = UIColor.clear.cgColor
     for m in p.marks {
-      ctx.setFillColor(UIColor(hex: m.color).cgColor)
+      let box = m.r > 0 ? CGRect(x: m.x - m.r, y: m.y - m.r, width: m.r * 2, height: m.r * 2) : CGRect(x: m.x, y: m.y, width: m.w, height: m.h)
+      if !clip.isNull && !clip.isInfinite && !clip.intersects(box) { continue }
+      if m.color != lastHex { lastHex = m.color; lastColor = UIColor(hex: m.color).cgColor }
+      ctx.setFillColor(lastColor)
       if m.r > 0 {
         ctx.fillEllipse(in: CGRect(x: m.x - m.r, y: m.y - m.r, width: m.r * 2, height: m.r * 2))
       } else {
