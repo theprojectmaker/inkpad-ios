@@ -6,6 +6,7 @@ appId: com.solyapps.notes
     clearState: true
 - extendedWaitUntil: { visible: "Home", timeout: 60000 }
 - tapOn: { text: "Settings" }
+- tapOn: { text: "Pencil & Touch", optional: true }
 - extendedWaitUntil: { visible: "Draw with finger", timeout: 15000, optional: true }
 - tapOn: { text: "Draw with finger", optional: true }
 - tapOn: { text: "Back to notes", optional: true }
@@ -38,8 +39,7 @@ appId: com.solyapps.notes
 - waitForAnimationToEnd
 - takeScreenshot: l03-home-after-leave
 # Reopen it: the ink is still there.
-- tapOn: { text: "Untitled.*", optional: true }
-- tapOn: { text: "Note.*", index: 0, optional: true }
+- tapOn: { text: "Jump back in" }
 - extendedWaitUntil: { visible: "Back to notes", timeout: 20000 }
 - waitForAnimationToEnd
 - takeScreenshot: l04-reopened
