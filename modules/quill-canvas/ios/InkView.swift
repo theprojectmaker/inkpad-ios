@@ -356,6 +356,8 @@ final class InkView: UIView {
   func prepare(_ strokes: [InkStroke]) {
     let todo = strokes.filter { $0.mesh == nil }
     if todo.isEmpty || gpu == nil { return }
+    // Nearly full: getting more ready would only tip it over, and everything would be thrown away.
+    if let arena, arena.total > 96 << 20 { return }
     DispatchQueue.global(qos: .utility).async { [weak self] in
       var i = 0
       while i < todo.count {
@@ -368,6 +370,14 @@ final class InkView: UIView {
         }
       }
     }
+  }
+
+  /// Memory is short: the triangles go too. What's on screen is made again in the next frame.
+  func releaseMeshes() {
+    guard let arena, arena.total > 0, wet == nil else { return }
+    for s in document.strokes { s.mesh = nil }
+    for s in lifted { s.mesh = nil }
+    arena.reset()
   }
 
   /// Memory is short: drop what can be made again.
@@ -873,10 +883,26 @@ final class InkView: UIView {
     enc.setDepthStencilState(gpu.inkDepth)
     var u = view
     enc.setVertexBytes(&u, length: MemoryLayout<ViewUniform>.stride, index: 1)
-    if let arena, arena.total > 192 << 20 {
+    if let arena, arena.total > 144 << 20 {
       // Too much kept on the GPU: drop it all, what's on screen comes straight back.
       for s in document.strokes { s.mesh = nil }
       arena.reset()
+    }
+    // A page arriving with its triangles not made yet (a note just opened, a jump to a far page): they are
+    // worked out on every core at once. One after another on this thread was a visible stall on a full page.
+    let missing = strokes.filter { $0.mesh == nil }
+    if missing.count >= 48, let arena {
+      let chunk = 24
+      let chunks = (missing.count + chunk - 1) / chunk
+      var built = [[Vtx]](repeating: [], count: missing.count)
+      built.withUnsafeMutableBufferPointer { buf in
+        guard let base = buf.baseAddress else { return }
+        DispatchQueue.concurrentPerform(iterations: chunks) { c in
+          let from = c * chunk, to = min(missing.count, from + chunk)
+          for i in from..<to { (base + i).pointee = InkMesh.triangles(missing[i]) }
+        }
+      }
+      for (s, v) in zip(missing, built) { s.mesh = arena.store(v) }
     }
     let stride = MemoryLayout<Vtx>.stride
     var buffer: MTLBuffer?, start = 0, count = 0

@@ -30,7 +30,7 @@ function Shell() {
       <ToastProvider>
         <ShareReceiver />
         <CloudSync />
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg }, animation: 'fade', gestureEnabled: false }} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg }, animation: 'fade', gestureEnabled: false, freezeOnBlur: true }} />
       </ToastProvider>
       <EngineHost />
     </View>

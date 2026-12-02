@@ -139,7 +139,9 @@ struct Ribbon {
   /// (a dozen sides looked boxy at the tips of a line); spray specks don't need them.
   private func disc(to out: inout [Vtx], fine: Bool = true) {
     let c = color(a)
-    let n = fine ? max(32, min(120, Int(28 + r * 14))) : max(8, min(20, Int(5 + r * 5)))
+    // Just enough sides that the flat edges stray under 0.012 of a point from a true circle: still round
+    // at full zoom, with about half the triangles a fixed count needed (they are drawn, and kept, per cap).
+    let n = fine ? max(14, min(96, Int((Float.pi / acos(max(0.5, 1 - 0.012 / max(0.05, r)))).rounded(.up)))) : max(8, min(20, Int(5 + r * 5)))
     let step = 2 * Float.pi / Float(n)
     var px = x + r, py = y
     for i in 1...n {

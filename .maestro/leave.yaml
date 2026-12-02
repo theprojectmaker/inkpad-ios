@@ -1,0 +1,73 @@
+# Leaving and reopening a note, switching tools, scrolling: nothing may hang or come back blank.
+# Each leave must land on Home within a few seconds, and the ink must still be there on reopening.
+appId: com.solyapps.notes
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil: { visible: "Home", timeout: 60000 }
+- tapOn: { text: "Settings" }
+- extendedWaitUntil: { visible: "Draw with finger", timeout: 15000, optional: true }
+- tapOn: { text: "Draw with finger", optional: true }
+- tapOn: { text: "Back to notes", optional: true }
+- waitForAnimationToEnd
+- tapOn: { text: "New" }
+- tapOn: { text: "Note" }
+- extendedWaitUntil: { visible: "Back to notes", timeout: 20000 }
+- waitForAnimationToEnd
+# Write a few lines.
+- swipe: { start: "15%, 25%", end: "60%, 27%", duration: 600 }
+- swipe: { start: "15%, 32%", end: "70%, 30%", duration: 300 }
+- swipe: { start: "20%, 38%", end: "35%, 55%", duration: 500 }
+- swipe: { start: "40%, 38%", end: "65%, 52%", duration: 500 }
+- takeScreenshot: l01-written
+# Switch tools back and forth, writing with each.
+- tapOn: { text: "Highlighter", optional: true }
+- swipe: { start: "15%, 26%", end: "60%, 28%", duration: 500 }
+- tapOn: { text: "Eraser", optional: true }
+- swipe: { start: "40%, 44%", end: "55%, 48%", duration: 400 }
+- tapOn: { text: "Pencil", optional: true }
+- swipe: { start: "20%, 60%", end: "70%, 62%", duration: 500 }
+- tapOn: { text: "Lasso", optional: true }
+- swipe: { start: "15%, 56%", end: "75%, 66%", duration: 600 }
+- tapOn: { text: "Pen", optional: true }
+- swipe: { start: "20%, 68%", end: "70%, 70%", duration: 500 }
+- takeScreenshot: l02-tools
+# Leave: Home has to be back quickly.
+- tapOn: { text: "Back to notes" }
+- extendedWaitUntil: { visible: "Home", timeout: 6000 }
+- waitForAnimationToEnd
+- takeScreenshot: l03-home-after-leave
+# Reopen it: the ink is still there.
+- tapOn: { text: "Untitled.*", optional: true }
+- tapOn: { text: "Note.*", index: 0, optional: true }
+- extendedWaitUntil: { visible: "Back to notes", timeout: 20000 }
+- waitForAnimationToEnd
+- takeScreenshot: l04-reopened
+- swipe: { start: "25%, 75%", end: "75%, 78%", duration: 500 }
+- tapOn: { text: "Undo.*", optional: true }
+- tapOn: { text: "Redo.*", optional: true }
+# Leave straight after writing (the save and the pictures are still to be made).
+- swipe: { start: "25%, 80%", end: "75%, 82%", duration: 300 }
+- tapOn: { text: "Back to notes" }
+- extendedWaitUntil: { visible: "Home", timeout: 6000 }
+- waitForAnimationToEnd
+- takeScreenshot: l05-home-again
+# Settings and back (Home was frozen behind it), then a second note.
+- tapOn: { text: "Settings" }
+- waitForAnimationToEnd
+- tapOn: { text: "Back to notes", optional: true }
+- extendedWaitUntil: { visible: "Home", timeout: 6000 }
+- tapOn: { text: "New" }
+- tapOn: { text: "Note" }
+- extendedWaitUntil: { visible: "Back to notes", timeout: 20000 }
+- waitForAnimationToEnd
+- swipe: { start: "15%, 25%", end: "60%, 40%", duration: 600 }
+- tapOn: { text: "More" }
+- waitForAnimationToEnd
+- takeScreenshot: l06-more-menu
+- tapOn: { text: "Share and export", optional: true }
+- waitForAnimationToEnd
+- takeScreenshot: l07-export-sheet
+- tapOn: { text: "PDF.*", optional: true }
+- waitForAnimationToEnd
+- takeScreenshot: l08-pdf

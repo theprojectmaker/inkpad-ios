@@ -23,14 +23,15 @@ export const pageTextToSearch = (t: PageText, order: string[]) =>
 
 /** Pictures of these pages now (needs the open note); reads them whenever it's ready. */
 export async function snapPages(noteId: string, doc: NoteDoc, pages: number[], canvas: CanvasHandle | null, absPath: (p: string) => string) {
-  const shots: { pageId: string; path: string }[] = [];
-  for (const i of pages) {
+  // All asked for at once: each is drawn off the main thread from the page as it is now, so they are all
+  // under way even if the note closes straight after.
+  const made = await Promise.all(pages.map(async (i) => {
     const p = doc.pages[i];
-    if (!p || !canvas) continue;
+    if (!p || !canvas) return null;
     const path = `${renderDir(noteId)}/read_${p.id}.jpg`;
-    try { if (await canvas.pageThumb(i, absPath(path), 900)) shots.push({ pageId: p.id, path }); } catch {}
-  }
-  return shots;
+    try { return (await canvas.pageThumb(i, absPath(path), 900)) ? { pageId: p.id, path } : null; } catch { return null; }
+  }));
+  return made.filter((x): x is { pageId: string; path: string } => !!x);
 }
 
 /** Reads the pictures and saves the text. Fine to run after the note has closed. */

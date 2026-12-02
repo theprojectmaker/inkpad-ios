@@ -1,6 +1,38 @@
 // Typed text boxes on the canvas, and page tools (thumbnails, delete).
 import UIKit
 
+/// The photos and typed text on one page, ready to be drawn on any thread.
+struct PageExtras {
+  var pics: [(image: UIImage, centre: CGPoint, size: CGSize, rot: CGFloat)] = []
+  var texts: [(text: NSAttributedString, box: CGRect, fill: UIColor?, border: UIColor?, borderWidth: CGFloat)] = []
+
+  func drawPictures(in ctx: CGContext) {
+    for o in pics {
+      ctx.saveGState()
+      ctx.translateBy(x: o.centre.x, y: o.centre.y)
+      ctx.rotate(by: o.rot)
+      UIGraphicsPushContext(ctx)
+      o.image.draw(in: CGRect(x: -o.size.width / 2, y: -o.size.height / 2, width: o.size.width, height: o.size.height))
+      UIGraphicsPopContext()
+      ctx.restoreGState()
+    }
+  }
+
+  func drawTexts(in ctx: CGContext) {
+    UIGraphicsPushContext(ctx)
+    for t in texts {
+      if let fill = t.fill { ctx.setFillColor(fill.cgColor); ctx.fill(t.box) }
+      if let border = t.border {
+        ctx.setStrokeColor(border.cgColor)
+        ctx.setLineWidth(t.borderWidth)
+        ctx.stroke(t.box)
+      }
+      t.text.draw(with: CGRect(x: t.box.minX, y: t.box.minY, width: t.box.width, height: 10000), options: [.usesLineFragmentOrigin], context: nil)
+    }
+    UIGraphicsPopContext()
+  }
+}
+
 extension QuillCanvasView {
   // MARK: - Text mode
 
@@ -287,25 +319,47 @@ extension QuillCanvasView {
 
   // MARK: - Page tools
 
-  /// The same picture, drawn off the main thread when the page has only ink on it.
+  /// What sits on page `f` besides its ink, gathered here on the main thread so the page itself can be
+  /// drawn off it. Positions are from the page's corner.
+  func pageExtras(_ f: CGRect) -> PageExtras {
+    var e = PageExtras()
+    for o in pics where f.contains(CGPoint(x: o.x + o.w / 2, y: o.y + o.h / 2)) {
+      guard let dir = noteFolder, let img = UIImage(contentsOfFile: dir.appendingPathComponent(o.file).path) else { continue }
+      e.pics.append((img, CGPoint(x: CGFloat(o.x + o.w / 2) - f.minX, y: CGFloat(o.y + o.h / 2) - f.minY), CGSize(width: o.w, height: o.h), CGFloat(o.rot)))
+    }
+    for b in texts where f.contains(CGPoint(x: b.x + 1, y: b.y + 1)) {
+      let box = CGRect(x: CGFloat(b.x) - f.minX, y: CGFloat(b.y) - f.minY, width: CGFloat(b.w), height: labels[b.id]?.bounds.height ?? 20)
+      let lined = b.border == "lined" || b.border == "grid"
+      e.texts.append((attributed(b), box, b.fill.map { UIColor(hex: $0) }, lined ? UIColor(hex: b.borderColor ?? "#8C8C8C") : nil, CGFloat(b.borderWidth ?? 1)))
+    }
+    return e
+  }
+
+  /// A picture of page `i` (background, photos, ink and text), drawn off the main thread: writing, scrolling
+  /// and closing the note never wait for it. It's made from the page as it is at this moment, and still
+  /// finishes if the note is closed meanwhile.
   func pageThumbAsync(_ i: Int, path: String, width: Double, quiet: Bool, done: @escaping (Bool) -> Void) {
     guard i >= 0, i < specs.count, i < frames.count else { done(false); return }
     if quiet && editingId != nil { done(false); return }
-    let p = specs[i], f = frames[i]
-    let simple = !texts.contains { f.contains(CGPoint(x: $0.x + 1, y: $0.y + 1)) } && !pics.contains { f.contains(CGPoint(x: $0.x + $0.w / 2, y: $0.y + $0.h / 2)) }
-    guard simple else { done(pageThumb(i, path: path, width: width, quiet: quiet)); return }
     if !quiet { commitEdit() }
+    let p = specs[i], f = frames[i]
+    let extras = pageExtras(f)
     let strokes = document.strokes
     QuillCanvasView.thumbQueue.async {
       let k = CGFloat(width) / CGFloat(p.w)
       let fmt = UIGraphicsImageRendererFormat()
-      fmt.scale = 2
-      let img = UIGraphicsImageRenderer(size: CGSize(width: CGFloat(p.w) * k, height: CGFloat(p.h) * k), format: fmt).image { ctx in
-        ctx.cgContext.scaleBy(x: k, y: k)
-        PageArt.draw(p, in: ctx.cgContext)
-        InkRaster.draw(strokes, rect: f, in: ctx.cgContext)
+      // The big ones are read for handwriting search; they don't need to be twice as sharp again.
+      fmt.scale = width > 500 ? 1.5 : 2
+      let data = autoreleasepool {
+        UIGraphicsImageRenderer(size: CGSize(width: CGFloat(p.w) * k, height: CGFloat(p.h) * k), format: fmt).image { ctx in
+          ctx.cgContext.scaleBy(x: k, y: k)
+          PageArt.draw(p, in: ctx.cgContext)
+          extras.drawPictures(in: ctx.cgContext)
+          InkRaster.draw(strokes, rect: f, in: ctx.cgContext)
+          extras.drawTexts(in: ctx.cgContext)
+        }.jpegData(compressionQuality: 0.8)
       }
-      guard let data = img.jpegData(compressionQuality: 0.8) else { done(false); return }
+      guard let data else { done(false); return }
       let url = URL(fileURLWithPath: path)
       try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
       done((try? data.write(to: url, options: .atomic)) != nil)

@@ -240,7 +240,7 @@ final class QuillCanvasView: ExpoView, UIScrollViewDelegate, UITextViewDelegate,
   let compassArms = CAShapeLayer()
   let compassLabel = CATextLayer()
   var lastZoomEnd: TimeInterval = 0
-  var inkPictures: [String: (version: Int, image: CGImage?)] = [:]
+  var inkPictures: [String: (version: Int, seq: UInt32, image: CGImage?)] = [:]
   var pageViewList: [PageTileView] { pageViews }
   var measureMode = "length"
   var measureStart: CGPoint = .zero
@@ -412,8 +412,13 @@ final class QuillCanvasView: ExpoView, UIScrollViewDelegate, UITextViewDelegate,
     ink.onSettled = { [weak self] in self?.syncInk() }
     NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
       guard let self, !self.zoomPreviewing else { return }
+      // Everything here can be made again; being closed by the system for memory can't be undone.
       self.inkPictures = [:]
+      self.inkPatch = nil
+      self.patchRun += 1
+      self.pictureRun += 1
       self.ink.releasePictures()
+      self.ink.releaseMeshes()
     }
     let palm = PalmWatch(target: nil, action: nil)
     palm.owner = self
@@ -1001,29 +1006,39 @@ final class QuillCanvasView: ExpoView, UIScrollViewDelegate, UITextViewDelegate,
   // MARK: - Export
 
   /// The whole note as a PDF: each page's background with its ink on top.
-  func exportPdf(_ path: String) throws {
+  /// Drawn off the main thread from the note as it is now (a long note took seconds, with the app frozen
+  /// for all of them), and it still finishes if the note is closed meanwhile.
+  func exportPdf(_ path: String, done: @escaping (Error?) -> Void) {
     saveNow(sync: true)
     let strokes = document.strokes
     let first = frames.first ?? CGRect(x: 0, y: 0, width: 612, height: 792)
-    let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first.size))
-    let url = URL(fileURLWithPath: path)
-    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    // One page at a time, so a long note never needs every page in memory at once.
-    try renderer.writePDF(to: url) { ctx in
-      var count = specs.count
-      while count > 1, specs[count - 1].kind == "paper", pageIsEmpty(count - 1) { count -= 1 }
-      for (i, p) in specs.prefix(count).enumerated() {
-        autoreleasepool {
-          let r = CGRect(x: 0, y: 0, width: p.w, height: p.h)
-          ctx.beginPage(withBounds: r, pageInfo: [:])
-          PageArt.draw(p, in: ctx.cgContext)
-          if i < frames.count {
-            drawPictures(onPage: frames[i], in: ctx.cgContext)
-            InkRaster.image(strokes, rect: frames[i], scale: 3)?.draw(in: r)
-            drawTexts(onPage: frames[i], in: ctx.cgContext)
+    var count = specs.count
+    while count > 1, specs[count - 1].kind == "paper", pageIsEmpty(count - 1) { count -= 1 }
+    let pages = Array(specs.prefix(count))
+    let pageFrames = frames
+    let extras = pages.indices.map { $0 < pageFrames.count ? pageExtras(pageFrames[$0]) : PageExtras() }
+    QuillCanvasView.thumbQueue.async {
+      let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first.size))
+      let url = URL(fileURLWithPath: path)
+      try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      do {
+        // One page at a time, so a long note never needs every page in memory at once.
+        try renderer.writePDF(to: url) { ctx in
+          for (i, p) in pages.enumerated() {
+            autoreleasepool {
+              let r = CGRect(x: 0, y: 0, width: p.w, height: p.h)
+              ctx.beginPage(withBounds: r, pageInfo: [:])
+              PageArt.draw(p, in: ctx.cgContext)
+              if i < pageFrames.count {
+                extras[i].drawPictures(in: ctx.cgContext)
+                InkRaster.image(strokes, rect: pageFrames[i], scale: 3)?.draw(in: r)
+                extras[i].drawTexts(in: ctx.cgContext)
+              }
+            }
           }
         }
-      }
+        done(nil)
+      } catch { done(error) }
     }
   }
 

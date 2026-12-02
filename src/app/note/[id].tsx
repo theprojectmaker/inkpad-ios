@@ -321,23 +321,27 @@ export default function Editor() {
     try { if (audio.rec) await stopRecording(); else if (stopRun.current) await stopRun.current; } catch {}
     try { await canvas.current?.save(); } catch {}
     if (changed.current) saveVersion(id).catch(() => {});
-    // Handwriting search: pictures of what changed now, and they're read after the note closes.
-    let shots: { pageId: string; path: string }[] = [];
-    try {
-      if (doc) {
-        const have = await loadPageText(id);
-        const unread = doc.pages.flatMap((p, i) => (have[p.id] || p.bg.kind !== 'image' ? [] : [i])).slice(0, 6);
-        shots = await snapPages(id, doc, [...new Set([...dirtyPages.current, ...unread])], canvas.current, absPath);
-      }
-    } catch {}
-    if (thumbStale.current || !meta?.thumb) { thumbStale.current = false; await makeThumb(); }
-    // Keep Drive up to date: the PDF is made here (it needs the page), the upload finishes in the background.
-    let pending: { path: string; title: string } | null = null;
-    if (changed.current && (s.driveSync || meta?.drive)) { try { pending = await makePdf(); } catch {} }
+    // The library picture, the pictures for handwriting search and the Drive PDF are all drawn off the main
+    // thread, from the note as it is at this moment, and carry on after it has closed. They are only started
+    // here: waiting for them left a blank screen for seconds on a long note.
+    let have: Awaited<ReturnType<typeof loadPageText>> = {};
+    try { have = await loadPageText(id); } catch {}
+    const thumbRun = thumbStale.current || !meta?.thumb ? makeThumb() : Promise.resolve();
+    thumbStale.current = false;
+    const unread = doc ? doc.pages.flatMap((p, i) => (have[p.id] || p.bg.kind !== 'image' ? [] : [i])).slice(0, 3) : [];
+    const shotsRun = doc
+      ? snapPages(id, doc, [...new Set([...dirtyPages.current, ...unread])], canvas.current, absPath).catch(() => [])
+      : Promise.resolve([]);
+    const pdfRun: Promise<{ path: string; title: string } | null> = changed.current && (s.driveSync || meta?.drive) ? makePdf().catch(() => null) : Promise.resolve(null);
+    // Long enough for those to have been handed to the canvas (it is about to go); a short note is simply done by then.
+    await Promise.race([Promise.all([thumbRun, shotsRun, pdfRun]), new Promise((r) => setTimeout(r, 400))]);
     if (to) router.replace(`/note/${to}`);
     else if (router.canGoBack()) router.back(); else router.replace('/');
-    if (pending) uploadPdf(pending, true).catch(() => toast("Couldn't update the copy in Google Drive. It'll try again next time."));
-    if (shots.length && doc) readPages(id, shots).then((t) => lib.updateNote(id, { hand: pageTextToSearch(t, doc.pages.map((p) => p.id)) })).catch(() => {});
+    pdfRun.then((pending) => { if (pending) return uploadPdf(pending, true); })
+      .catch(() => toast("Couldn't update the copy in Google Drive. It'll try again next time."));
+    shotsRun.then((shots) => {
+      if (shots.length && doc) return readPages(id, shots).then((t) => lib.updateNote(id, { hand: pageTextToSearch(t, doc.pages.map((p) => p.id)) }));
+    }).catch(() => {});
   };
 
   /** Puts new pages right after page `after` (or at the end); ink below them moves down. */

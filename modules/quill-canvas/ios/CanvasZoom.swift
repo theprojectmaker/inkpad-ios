@@ -217,10 +217,47 @@ extension QuillCanvasView {
 /// during a pinch the ink is a picture on each page, and they can't come apart.
 extension QuillCanvasView {
   /// As sharp as the screen at the page width (the pictures are what you see while the page moves), within reason.
-  private func pictureScale() -> CGFloat {
+  private func pictureScale(_ f: CGRect) -> CGFloat {
     let screen = window?.screen.scale ?? UIScreen.main.scale
     // Exactly screen-sharp at the page width. Bigger pictures took long enough to draw to stall a scroll.
-    return min(3, max(2, currentFit() * screen))
+    let k = min(3, max(2, currentFit() * screen))
+    // A very tall page (a long scan) at that sharpness would be a picture of tens of megabytes, times every page nearby.
+    return min(k, max(1, (5_000_000 / max(1, f.width * f.height)).squareRoot()))
+  }
+
+  /// One page picture or patch is drawn at a time. Several at once (each scroll, zoom and save asked for
+  /// its own) fought over the processor and could hold hundreds of megabytes between them.
+  static let pictureQueue = DispatchQueue(label: "quill.ink.pictures", qos: .utility)
+  static let liveQueue = DispatchQueue(label: "quill.ink.live", qos: .userInitiated)
+
+  /// The picture page `i` already has, when new strokes on top are all it's missing.
+  private func pictureBase(_ i: Int, scale k: CGFloat) -> (seq: UInt32, image: CGImage)? {
+    guard let pic = inkPictures[specs[i].id], let image = pic.image, document.onlyAdded(inkArea(i), since: pic.version) else { return nil }
+    guard abs(CGFloat(image.width) - inkArea(i).width * k) <= 2 else { return nil }   // made at another sharpness
+    return (pic.seq, image)
+  }
+
+  /// A page's ink picture: the old one with the new strokes added when that's enough (writing a line no
+  /// longer means drawing the whole page again), otherwise from nothing.
+  private func makePicture(_ strokes: [InkStroke], base: (seq: UInt32, image: CGImage)?, page f: CGRect, scale k: CGFloat) -> CGImage? {
+    guard let base else { return inkPicture(strokes, page: f, scale: k) }
+    let fresh = strokes.filter { $0.seq > base.seq && $0.bounds.intersects(f) }
+    if fresh.isEmpty { return base.image }
+    let fmt = UIGraphicsImageRendererFormat()
+    fmt.scale = k
+    fmt.opaque = false
+    return UIGraphicsImageRenderer(size: f.size, format: fmt).image { c in
+      UIImage(cgImage: base.image).draw(in: CGRect(origin: .zero, size: f.size))
+      InkRaster.draw(fresh, rect: f, in: c.cgContext)
+    }.cgImage
+  }
+
+  /// As sharp as the screen, but never a picture big enough to cost the app its memory.
+  private func patchDensity(_ rect: CGRect, zoom z: CGFloat) -> CGFloat {
+    let screen = window?.screen.scale ?? UIScreen.main.scale
+    let side = 6144 / max(1, max(rect.width, rect.height))
+    let area = (16_000_000 / max(1, rect.width * rect.height)).squareRoot()
+    return min(z * screen, side, area)
   }
 
   private func inkPicture(_ strokes: [InkStroke], page f: CGRect, scale k: CGFloat) -> CGImage? {
@@ -254,23 +291,26 @@ extension QuillCanvasView {
   func refreshInkPictures() {
     guard let near = nearPages(), !zoomPreviewing else { return }
     trimInkPictures()
-    ink.prepare(document.strokes.filter { s in near.contains { inkArea($0).intersects(s.bounds) } })
+    // The pages either side of this one get their triangles ready; further off they'd only fill the memory.
+    if let close = nearPages(1) { ink.prepare(document.strokes.filter { s in close.contains { inkArea($0).intersects(s.bounds) } }) }
     pictureRun += 1
     let run = pictureRun
-    let version = document.version
-    let strokes = document.strokes.filter { !$0.lifted }
-    let jobs = near.filter { $0 < specs.count && !pictureIsCurrent($0) }.map { (specs[$0].id, inkArea($0)) }
+    let version = document.version, seq = document.topSeq
+    let jobs = near.filter { $0 < specs.count && !pictureIsCurrent($0) }.map { i -> (String, CGRect, CGFloat, (seq: UInt32, image: CGImage)?) in
+      let k = pictureScale(inkArea(i))
+      return (specs[i].id, inkArea(i), k, pictureBase(i, scale: k))
+    }
     if jobs.isEmpty { return }
-    let k = pictureScale()
-    DispatchQueue.global(qos: .utility).async { [weak self] in
-      for (id, f) in jobs {
+    let strokes = document.strokes.filter { !$0.lifted }
+    QuillCanvasView.pictureQueue.async { [weak self] in
+      for (id, f, k, base) in jobs {
         // A newer round makes this one pointless.
         var live = false
         DispatchQueue.main.sync { live = self?.pictureRun == run }
         guard live, let self else { return }
-        let image = autoreleasepool { self.inkPicture(strokes, page: f, scale: k) }
+        let image = autoreleasepool { self.makePicture(strokes, base: base, page: f, scale: k) }
         DispatchQueue.main.async {
-          if !self.document.changed(f, since: version) { self.inkPictures[id] = (version, image) }
+          if !self.document.changed(f, since: version) { self.inkPictures[id] = (version, seq, image) }
         }
       }
     }
@@ -296,15 +336,18 @@ extension QuillCanvasView {
     if let p = inkPatch, abs(p.zoom - z) < z * 0.001, p.rect.contains(seen), !document.changed(p.rect, since: p.version) { return }
     // Zoomed in, the screen covers a small part of the page, so a patch well beyond it is still drawn at full
     // sharpness: moving around stays crisp instead of showing the softer page picture at the edges.
-    let margin: CGFloat = z > max(0.01, currentFit()) * 2 ? 1.0 : 0.12
+    let margin: CGFloat = z > max(0.01, currentFit()) * 2 ? 0.5 : 0.12
     let rect = seen.insetBy(dx: -seen.width * margin, dy: -seen.height * margin).integral
-    let screen = window?.screen.scale ?? UIScreen.main.scale
-    let density = min(z * screen, 6144 / max(1, max(rect.width, rect.height)))
+    let density = patchDensity(rect, zoom: z)
     patchRun += 1
     let run = patchRun, version = document.version
     let strokes = document.strokes.filter { !$0.lifted && $0.bounds.intersects(rect) }
     if strokes.isEmpty { inkPatch = (rect, z, version, nil); return }
-    DispatchQueue.global(qos: .utility).async { [weak self] in
+    QuillCanvasView.pictureQueue.async { [weak self] in
+      // Asked for again since (another scroll, another stroke): that one will draw it.
+      var live = false
+      DispatchQueue.main.sync { live = self?.patchRun == run }
+      guard live else { return }
       let fmt = UIGraphicsImageRendererFormat()
       fmt.scale = density
       fmt.opaque = false
@@ -342,16 +385,17 @@ extension QuillCanvasView {
     let seen = visibleContent()
     // Still well inside the patch we have, at this zoom: nothing to do.
     if let p = inkPatch, p.image != nil, abs(p.zoom - z) < z * 0.01,
-       p.rect.insetBy(dx: seen.width * 0.25, dy: seen.height * 0.25).contains(seen) { return }
+       p.rect.insetBy(dx: seen.width * 0.12, dy: seen.height * 0.12).contains(seen) { return }
     if patchFollowing { return }                             // one at a time
-    let rect = seen.insetBy(dx: -seen.width, dy: -seen.height).integral   // twice the view each way
-    let screen = window?.screen.scale ?? UIScreen.main.scale
-    let density = min(z * screen, 6144 / max(1, max(rect.width, rect.height)))
+    // Half a view each way: sharp all the way out at full zoom. (A whole view each way was a picture
+    // nine screens big, drawn again and again as the page moved.)
+    let rect = seen.insetBy(dx: -seen.width * 0.5, dy: -seen.height * 0.5).integral
+    let density = patchDensity(rect, zoom: z)
     patchRun += 1
     let run = patchRun, version = document.version
     let strokes = document.strokes.filter { !$0.lifted && $0.bounds.intersects(rect) }
     patchFollowing = true
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+    QuillCanvasView.liveQueue.async { [weak self] in
       let image: CGImage? = strokes.isEmpty ? nil : autoreleasepool {
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = density; fmt.opaque = false
         return UIGraphicsImageRenderer(size: rect.size, format: fmt).image { InkRaster.draw(strokes, rect: rect, in: $0.cgContext) }.cgImage
@@ -451,8 +495,7 @@ extension QuillCanvasView {
   /// rest follow without holding anything up. Pages that have gone far away give theirs back.
   /// `wait`: false while the page is already moving, when nothing may hold a frame up.
   private func showPagePictures(_ near: ClosedRange<Int>, wait: Bool = true) {
-    let version = document.version
-    let k = pictureScale()
+    let version = document.version, seq = document.topSeq
     var strokes: [InkStroke]?
     func all() -> [InkStroke] {
       if let s = strokes { return s }
@@ -461,15 +504,17 @@ extension QuillCanvasView {
       return s
     }
     let visibleArea = canvas.convert(canvas.bounds, to: pageHost)
-    var later: [(Int, String, CGRect)] = []
+    var later: [(Int, String, CGRect, CGFloat, (seq: UInt32, image: CGImage)?)] = []
     for i in near where i < pageViewList.count && i < specs.count {
       let id = specs[i].id
       if !pictureIsCurrent(i) {
+        let k = pictureScale(inkArea(i))
+        let base = pictureBase(i, scale: k)
         if wait && frames[i].intersects(visibleArea) {
-          inkPictures[id] = (version, inkPicture(all(), page: inkArea(i), scale: k))
+          inkPictures[id] = (version, seq, makePicture(all(), base: base, page: inkArea(i), scale: k))
         } else if !picturesInFlight.contains(id) {
           picturesInFlight.insert(id)
-          later.append((i, id, inkArea(i)))
+          later.append((i, id, inkArea(i), k, base))
         }
       }
       pageViewList[i].showInk(inkPictures[id]?.image, in: inkLowView, grow: pageGap / 2)
@@ -477,14 +522,14 @@ extension QuillCanvasView {
     for i in pageViewList.indices where i < near.lowerBound - 1 || i > near.upperBound + 1 { pageViewList[i].showInk(nil, in: inkLowView) }
     if later.isEmpty { return }
     let list = all()
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      for (i, id, f) in later {
+    QuillCanvasView.liveQueue.async { [weak self] in
+      for (i, id, f, k, base) in later {
         guard let self else { return }
-        let image = autoreleasepool { self.inkPicture(list, page: f, scale: k) }
+        let image = autoreleasepool { self.makePicture(list, base: base, page: f, scale: k) }
         DispatchQueue.main.async {
           self.picturesInFlight.remove(id)
           guard i < self.specs.count, self.specs[i].id == id, !self.document.changed(f, since: version) else { return }
-          self.inkPictures[id] = (version, image)
+          self.inkPictures[id] = (version, seq, image)
           if self.zoomPreviewing, i < self.pageViewList.count { self.pageViewList[i].showInk(image, in: self.inkLowView, grow: self.pageGap / 2) }
         }
       }

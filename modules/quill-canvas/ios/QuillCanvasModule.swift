@@ -242,8 +242,10 @@ public final class QuillCanvasModule: Module {
         view.fitWidth()
       }.runOnQueue(.main)
 
-      AsyncFunction("exportPdf") { (view: QuillCanvasView, path: String) throws in
-        try view.exportPdf(path)
+      AsyncFunction("exportPdf") { (view: QuillCanvasView, path: String, promise: Promise) in
+        view.exportPdf(path) { error in
+          if let error { promise.reject("ERR_PDF", error.localizedDescription) } else { promise.resolve(nil) }
+        }
       }.runOnQueue(.main)
 
       AsyncFunction("scrollToPage") { (view: QuillCanvasView, index: Int) in
@@ -351,8 +353,8 @@ public final class QuillCanvasModule: Module {
         view.commitEdit()
       }.runOnQueue(.main)
 
-      AsyncFunction("snapshot") { (view: QuillCanvasView, path: String, width: Double) -> Bool in
-        return view.snapshot(path, width: width)
+      AsyncFunction("snapshot") { (view: QuillCanvasView, path: String, width: Double, promise: Promise) in
+        view.pageThumbAsync(0, path: path, width: width, quiet: false) { promise.resolve($0) }
       }.runOnQueue(.main)
     }
   }

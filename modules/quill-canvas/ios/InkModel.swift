@@ -105,10 +105,25 @@ final class InkDocument {
   private(set) var version = 0     // goes up whenever the ink changes
   private var changes: [(version: Int, area: CGRect)] = []
 
-  private func log(_ area: CGRect) {
+  /// Changes that were more than new ink going on top: erasing, moving, undo, loading.
+  private var rewrites: [(version: Int, area: CGRect)] = []
+  /// The top stroke's place in the paint order (they are kept in that order).
+  var topSeq: UInt32 { strokes.last?.seq ?? 0 }
+
+  private func log(_ area: CGRect, adding: Bool = false) {
     version += 1
     changes.append((version, area))
     if changes.count > 400 { changes = [(version, .infinite)] }
+    if !adding {
+      rewrites.append((version, area))
+      if rewrites.count > 400 { rewrites = [(version, .infinite)] }
+    }
+  }
+
+  /// Since that version, has this area only gained new strokes on top? Then a picture of it can be
+  /// brought up to date by drawing just those, instead of drawing the whole page again.
+  func onlyAdded(_ area: CGRect, since v: Int) -> Bool {
+    !rewrites.contains { $0.version > v && $0.area.intersects(area) }
   }
 
   /// Has anything in this area changed since that version?
@@ -128,7 +143,10 @@ final class InkDocument {
   }
 
   func apply(removed: [InkStroke], added: [InkStroke]) {
-    log((removed + added).reduce(CGRect.null) { $0.union($1.bounds) })
+    // New strokes that all go on top of everything there is.
+    let onTop = removed.isEmpty && !added.isEmpty && (strokes.last?.seq ?? 0) < (added.first?.seq ?? 0)
+      && zip(added, added.dropFirst()).allSatisfy { $0.seq <= $1.seq }
+    log((removed + added).reduce(CGRect.null) { $0.union($1.bounds) }, adding: onTop)
     if removed.count == 1, strokes.last === removed[0] {
       strokes.removeLast()
     } else if !removed.isEmpty {
