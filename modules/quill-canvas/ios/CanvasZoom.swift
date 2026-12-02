@@ -515,7 +515,12 @@ extension QuillCanvasView {
       if !pictureIsCurrent(i) {
         let k = pictureScale(inkArea(i))
         let base = pictureBase(i, scale: k)
-        if wait && frames[i].intersects(visibleArea) {
+        // A full page that has to be drawn from nothing (something was just rubbed out or moved) takes long
+        // enough to hold up the start of the pinch. Its last picture stands in for the moment it takes to
+        // draw the new one off the main thread.
+        let area = inkArea(i)
+        let slow = base == nil && inkPictures[id]?.image != nil && all().reduce(0) { $0 + ($1.bounds.intersects(area) ? 1 : 0) } > 300
+        if wait && !slow && frames[i].intersects(visibleArea) {
           inkPictures[id] = (version, seq, makePicture(all(), base: base, page: inkArea(i), scale: k))
         } else if !picturesInFlight.contains(id) {
           picturesInFlight.insert(id)
