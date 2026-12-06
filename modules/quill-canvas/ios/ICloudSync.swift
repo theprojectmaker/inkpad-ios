@@ -44,7 +44,7 @@ enum ICloudSync {
       let ok = (try? fm.createDirectory(at: r, withIntermediateDirectories: true)) != nil
       lines.append("Quill folder: " + (ok ? "ready" : "could not be made"))
       let n = (try? fm.contentsOfDirectory(atPath: r.appendingPathComponent("n").path))?.count ?? 0
-      lines.append("Notes in iCloud: (n)")
+      lines.append("Notes in iCloud: \(n)")
     } else {
       lines.append("Container: NOT FOUND. This build is not allowed to use that iCloud container.")
     }
@@ -53,8 +53,7 @@ enum ICloudSync {
     } else {
       lines.append("Signing profile: not readable (normal in TestFlight and the App Store)")
     }
-    return lines.joined(separator: "
-")
+    return lines.joined(separator: "\n")
   }
 
   /// Copies a whole note folder up: only files that are new or changed. Old versions stay on the iPad.
