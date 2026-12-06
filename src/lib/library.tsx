@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 
 import { fsx } from './fsx';
+import { prefs } from './prefs';
 import { emptyNote, FOLDER_COLORS, type Folder, type Library, type NoteDoc, type NoteKind, type NoteMeta, type Page, type PageSizeId, type PaperColor, type PaperStyle, uid } from './model';
 import { deleteNoteFiles, duplicateDoc, LIB_PATH, loadDoc, makeCover, saveDoc } from './noteio';
 
@@ -71,10 +72,6 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       // No readable index: rebuild it from the notes on disk rather than starting empty
       // (a fresh install has none, and gets a couple of starter subjects).
       if (!l) l = await rebuild();
-      // Recently Deleted keeps a note for 30 days.
-      const cutoff = Date.now() - 30 * 86400000;
-      for (const n of l.notes) if (n.trashed && n.trashed < cutoff) deleteNoteFiles(n.id).catch(() => {});
-      l = { ...l, notes: l.notes.filter((n) => !(n.trashed && n.trashed < cutoff)) };
       for (const fn of early.current) l = fn(l);
       early.current = [];
       loaded.current = true;
@@ -105,6 +102,21 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(write, 250);
   }, [write]);
+
+  // Recently Deleted keeps a note for as long as Settings says (30 days unless changed; 0 = until you empty it).
+  // Done a few seconds after launch, once the settings have been read.
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => {
+      if (!prefs.trashDays) return;
+      const cutoff = Date.now() - prefs.trashDays * 86400000;
+      const old = libRef.current.notes.filter((n) => n.trashed && n.trashed < cutoff);
+      if (!old.length) return;
+      for (const n of old) deleteNoteFiles(n.id).catch(() => {});
+      commit((l) => ({ ...l, notes: l.notes.filter((n) => !(n.trashed && n.trashed < cutoff)) }));
+    }, 6000);
+    return () => clearTimeout(t);
+  }, [ready, commit]);
 
   const addFolder = useCallback((name: string, color?: string) => {
     const id = uid('f');

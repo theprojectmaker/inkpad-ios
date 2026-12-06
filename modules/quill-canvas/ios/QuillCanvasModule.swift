@@ -40,6 +40,7 @@ public final class QuillCanvasModule: Module {
 
     // iCloud sync (see ICloudSync.swift). These wait on iCloud, so they run off the main thread.
     AsyncFunction("icloudStatus") { () -> String in ICloudSync.status() }
+    AsyncFunction("icloudDiagnose") { () -> String in ICloudSync.diagnose() }
     AsyncFunction("networkKind") { () -> String in NetWatch.current() }
     Function("keepAwake") { (on: Bool) in
       DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = on }

@@ -33,8 +33,10 @@ const fmtDate = (t: number) => {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
 };
 
-const greeting = () => { const hr = new Date().getHours(); return hr < 5 ? 'Up late' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'; };
-const defaultTitle = () => `Note ${new Date().toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+const greeting = (name?: string) => { const hr = new Date().getHours(); const g = hr < 5 ? 'Up late' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'; return name?.trim() ? `${g}, ${name.trim()}` : g; };
+const defaultTitle = (style: 'date' | 'untitled' | 'datetime' = 'date') => style === 'untitled' ? 'Untitled'
+  : style === 'datetime' ? `Note ${new Date().toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+  : `Note ${new Date().toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
 
 const zipDone = (r: { made: number; folders: number; skipped: string[]; failed: string[] }) =>
   `Added ${r.made} ${r.made === 1 ? 'note' : 'notes'} in ${r.folders} ${r.folders === 1 ? 'subject' : 'subjects'}.` +
@@ -145,7 +147,7 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
 
   const newNote = async (style: PaperStyle = 'blank', color: PaperColor = 'white', size: PageSizeId = 'letter', record = false) => {
     try {
-      const id = await lib.createNote({ folderId: currentFolderId, kind: 'paper', paper: { style, color, size }, title: defaultTitle() });
+      const id = await lib.createNote({ folderId: currentFolderId, kind: 'paper', paper: { style, color, size }, title: defaultTitle(s.titleStyle) });
       open(id, record);
     } catch (e) { toast("Couldn't make the note: " + String((e as Error)?.message ?? e)); }
   };
@@ -287,7 +289,8 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
   const mainW = width - sideW;
   const pad = mainW >= 700 ? 32 : 18;
   const gapX = 24;
-  const cols = Math.max(2, Math.floor((mainW - pad * 2 + gapX) / (160 + gapX)));
+  const cardMin = s.cardSize === 'small' ? 128 : s.cardSize === 'large' ? 220 : 160;
+  const cols = Math.max(2, Math.floor((mainW - pad * 2 + gapX) / (cardMin + gapX)));
   const cardW = (mainW - pad * 2 - (cols - 1) * gapX) / cols;
   const title = filter.kind === 'all' || filter.kind === 'home' ? 'Notes' : filter.kind === 'fav' ? 'Favorites' : filter.kind === 'trash' ? 'Recently Deleted' : filter.kind === 'unfiled' ? 'No subject' : filter.kind === 'smart' ? SMART[filter.id] : filter.kind === 'tag' ? `#${filter.tag}` : folderOf(filter.id)?.name ?? 'Subject';
   const live = lib.lib.notes.filter((n) => !n.trashed);
@@ -452,7 +455,7 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>{n.title}</Text>
-          <Text numberOfLines={1} style={{ color: t.faint, fontSize: 13, marginTop: 2 }}>{found ? `…${found}…` : [fmtDate(n.updated), `${n.pages} page${n.pages === 1 ? '' : 's'}`, f?.name, tagLine(n.tags)].filter(Boolean).join(' · ')}</Text>
+          <Text numberOfLines={1} style={{ color: t.faint, fontSize: 13, marginTop: 2 }}>{found ? `…${found}…` : [s.cardInfo !== false ? fmtDate(n.updated) : '', s.cardInfo !== false ? `${n.pages} page${n.pages === 1 ? '' : 's'}` : '', f?.name, tagLine(n.tags)].filter(Boolean).join(' · ')}</Text>
         </View>
         {n.audio ? <Icon name="waveform" size={15} color={t.faint} /> : null}
         {n.fav ? <Icon name="star.fill" size={14} color="#F5B400" /> : null}
@@ -485,7 +488,7 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
             <Text numberOfLines={1} style={{ color: t.text, fontSize: 15, fontWeight: '500' }}>{n.title}</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
               {f ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: f.color }} /> : null}
-              <Text numberOfLines={1} style={{ flex: 1, color: t.sub, fontSize: 13 }}>{found ? `…${found}…` : [fmtDate(n.updated), tagLine(n.tags)].filter(Boolean).join('  ')}</Text>
+              <Text numberOfLines={1} style={{ flex: 1, color: t.sub, fontSize: 13 }}>{found ? `…${found}…` : [s.cardInfo !== false ? fmtDate(n.updated) : '', tagLine(n.tags)].filter(Boolean).join('  ')}</Text>
               {n.audio ? <Icon name="waveform" size={13} color={t.faint} /> : null}
             </View>
           </View>
@@ -597,10 +600,10 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
           <ScrollView scrollEnabled={!dragging} contentContainerStyle={{ paddingHorizontal: pad, paddingBottom: 60 }}>
             {/* A calm header: the date, a greeting, then what's due today. Everything lines up on the left. */}
             <Text style={{ color: t.sub, fontSize: 15, fontWeight: '600', marginTop: 6 }}>{new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</Text>
-            <Text style={{ color: t.text, fontSize: 34, fontWeight: '800', letterSpacing: -0.8, marginTop: 2 }}>{greeting()}</Text>
+            <Text style={{ color: t.text, fontSize: 34, fontWeight: '800', letterSpacing: -0.8, marginTop: 2 }}>{greeting(s.yourName)}</Text>
             <TodayStrip />
             <HomeStrip onToday={openToday} />
-            {recent[0] ? (
+            {recent[0] && s.showJumpBack !== false ? (
               <Pressable accessibilityLabel={`Jump back in to ${recent[0].title}`} onPress={() => open(recent[0].id)} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 22, padding: 16, borderRadius: 18, borderCurve: 'continuous', backgroundColor: t.accent, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
                 <View style={{ width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.22)' }}><Icon name="arrow.uturn.forward" size={19} color="#fff" /></View>
                 <View style={{ flex: 1 }}>

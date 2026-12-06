@@ -37,7 +37,7 @@ import { advanceReview, parseTags, REVIEW_DAYS, startReview } from '@/lib/extras
 import { copyText, readText, speak, stopSpeaking } from '@/lib/ondevice';
 import { loadPageText, pageTextToSearch, readPages, snapPages } from '@/lib/handindex';
 import { dueLabel, handIn as sendToClassroom, openAssignment } from '@/lib/classroom';
-import { ensureGoogle, saveToDrive } from '@/lib/drive';
+import { ensureGoogle, saveQuillToDrive, saveToDrive } from '@/lib/drive';
 import { shareImage, sharePdf } from '@/lib/export';
 import { fsx } from '@/lib/fsx';
 import { unpack } from '@/lib/geom';
@@ -46,7 +46,7 @@ import { type NoteDoc, type NoteMeta, type Page, type PaperColor, type PaperStyl
 import { enhanceImage } from '@/lib/ondevice';
 import { imagePages, listVersions, loadDoc, notePath, renderDir, restoreVersion, saveDoc, saveImage, saveVersion, scanPages } from '@/lib/noteio';
 import { exportNoteQuill, QUILL_MIME, QUILL_UTI } from '@/lib/quillfile';
-import { setOpenNote } from '@/lib/icloud';
+import { networkKind, setOpenNote } from '@/lib/icloud';
 import { keepAwake } from '@/lib/ondevice';
 import { canScan, scanEnhanced } from '@/lib/scan';
 import { paperMarks, paperOf } from '@/lib/paper';
@@ -332,13 +332,27 @@ export default function Editor() {
     const shotsRun = doc
       ? snapPages(id, doc, [...new Set([...dirtyPages.current, ...unread])], canvas.current, absPath).catch(() => [])
       : Promise.resolve([]);
-    const pdfRun: Promise<{ path: string; title: string } | null> = changed.current && (s.driveSync || meta?.drive) ? makePdf().catch(() => null) : Promise.resolve(null);
+    const fmt = s.driveFormat ?? 'both';
+    const wantPdf = changed.current && ((s.driveSync && fmt !== 'quill') || (!!meta?.drive && fmt !== 'quill'));
+    const wantQuill = changed.current && !!s.driveSync && fmt !== 'pdf' && !!doc && !!meta;
+    const pdfRun: Promise<{ path: string; title: string } | null> = wantPdf ? makePdf().catch(() => null) : Promise.resolve(null);
     // Long enough for those to have been handed to the canvas (it is about to go); a short note is simply done by then.
     await Promise.race([Promise.all([thumbRun, shotsRun, pdfRun]), new Promise((r) => setTimeout(r, 400))]);
     if (to) router.replace(`/note/${to}`);
     else if (router.canGoBack()) router.back(); else router.replace('/');
-    pdfRun.then((pending) => { if (pending) return uploadPdf(pending, true); })
-      .catch(() => toast("Couldn't update the copy in Google Drive. It'll try again next time."));
+    const online = async () => !(s.driveWifiOnly !== false) || ['wifi', 'wired', 'other'].includes(await networkKind().catch(() => 'other'));
+    pdfRun.then(async (pending) => { if (pending && (await online())) return uploadPdf(pending, true); })
+      .catch(() => toast("Couldn't update the copy in Google Drive. See Settings > Sync & Backup."));
+    if (wantQuill && doc && meta) {
+      const m = meta, d = doc;
+      Promise.resolve().then(async () => {
+        if (!(await online())) return;
+        const path = await exportNoteQuill(d, m);
+        const idq = await saveQuillToDrive(path, (m.title || 'Note').replace(/[\/:*?"<>|]+/g, ' ').trim() || 'Note', m.backup?.id, { quiet: true });
+        lib.updateNote(id, { backup: { id: idq, at: Date.now() } });
+        fsx.remove(path).catch(() => {});
+      }).catch(() => {});
+    }
     shotsRun.then((shots) => {
       if (shots.length && doc) return readPages(id, shots).then((t) => lib.updateNote(id, { hand: pageTextToSearch(t, doc.pages.map((p) => p.id)) }));
     }).catch(() => {});
@@ -715,7 +729,8 @@ export default function Editor() {
   // The Apple Pencil's double-tap does what's set for it in the iPad's Settings.
   const onPencilTap = (e: { nativeEvent: { action: string } }) => {
     const kind = s.inkKind ?? 'pen';
-    const a = e.nativeEvent.action;
+    // Settings can overrule the iPad's own double-tap setting.
+    const a = s.pencilTap && s.pencilTap !== 'system' ? ({ eraser: 'eraser', last: 'previous', options: 'options' } as const)[s.pencilTap] : e.nativeEvent.action;
     if (a === 'eraser') {
       if (kind === 'eraser') set({ inkKind: s.lastTool && s.lastTool !== 'eraser' ? s.lastTool : 'pen', lastTool: 'eraser' });
       else set({ inkKind: 'eraser', lastTool: kind });

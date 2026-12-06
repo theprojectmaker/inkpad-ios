@@ -12,18 +12,49 @@ enum ICloudSync {
 
   /// iCloud's folder for Quill, or nil if there's no iCloud account, iCloud Drive is off, or this
   /// build of the app isn't allowed to use iCloud.
+  /// The container's folder. iOS sometimes answers nil on the first ask while it wakes the iCloud daemon, so ask a few times.
+  private static func container() -> URL? {
+    for i in 0..<4 {
+      if let c = fm.url(forUbiquityContainerIdentifier: containerId) { return c }
+      if i < 3 { Thread.sleep(forTimeInterval: 0.6) }
+    }
+    return nil
+  }
+
   static func root() -> URL? {
-    guard fm.ubiquityIdentityToken != nil, let c = fm.url(forUbiquityContainerIdentifier: containerId) else { return nil }
+    guard fm.ubiquityIdentityToken != nil, let c = container() else { return nil }
     let r = c.appendingPathComponent("Documents/Quill", isDirectory: true)
     try? fm.createDirectory(at: r, withIntermediateDirectories: true)
     return r
   }
 
   static func status() -> String {
-    if fm.url(forUbiquityContainerIdentifier: containerId) == nil {
-      return fm.ubiquityIdentityToken == nil ? "signed-out" : "unavailable"
+    if fm.ubiquityIdentityToken == nil { return "signed-out" }
+    return container() == nil ? "unavailable" : "on"
+  }
+
+  /// Why iCloud is or isn't working, in words, for the Settings page and for sending to the developer.
+  static func diagnose() -> String {
+    var lines: [String] = []
+    lines.append("iCloud account: " + (fm.ubiquityIdentityToken == nil ? "none, or iCloud Drive is off for Quill" : "signed in"))
+    lines.append("Container asked for: " + containerId)
+    if let c = container() {
+      lines.append("Container: found")
+      let r = c.appendingPathComponent("Documents/Quill", isDirectory: true)
+      let ok = (try? fm.createDirectory(at: r, withIntermediateDirectories: true)) != nil
+      lines.append("Quill folder: " + (ok ? "ready" : "could not be made"))
+      let n = (try? fm.contentsOfDirectory(atPath: r.appendingPathComponent("n").path))?.count ?? 0
+      lines.append("Notes in iCloud: (n)")
+    } else {
+      lines.append("Container: NOT FOUND. This build is not allowed to use that iCloud container.")
     }
-    return fm.ubiquityIdentityToken == nil ? "signed-out" : "on"
+    if let prof = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"), let d = try? Data(contentsOf: URL(fileURLWithPath: prof)), let t = String(data: d, encoding: .isoLatin1) {
+      lines.append("Signing profile lists the container: " + (t.contains(containerId) ? "yes" : "NO"))
+    } else {
+      lines.append("Signing profile: not readable (normal in TestFlight and the App Store)")
+    }
+    return lines.joined(separator: "
+")
   }
 
   /// Copies a whole note folder up: only files that are new or changed. Old versions stay on the iPad.

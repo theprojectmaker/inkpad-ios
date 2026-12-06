@@ -115,6 +115,7 @@ export type NoteMeta = {
   trashed?: number;      // when it went to Recently Deleted
   hw?: Homework;         // the Classroom assignment this note is for
   drive?: { id: string; at: number }; // its PDF in the Quill folder in Google Drive, and when it was saved
+  backup?: { id: string; at: number }; // its editable .quill copy in Drive › Quill › Backups, and when it was sent
   ts?: number;           // when anything about it last changed (for iCloud sync)
 };
 

@@ -7,6 +7,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import { Image } from 'react-native';
 
 import { fsx } from './fsx';
+import { prefs } from './prefs';
 import { LETTER, type NoteDoc, type Page, uid } from './model';
 import { pdfCover, pdfInfo, shrinkImage } from './ondevice';
 import { engine } from './pdf-engine';
@@ -81,7 +82,7 @@ export async function saveVersion(id: string) {
     if (fsx.exists(notePath(id, f))) { await fsx.copy(notePath(id, f), notePath(id, `versions/${at}/${f}`)); any = true; }
   }
   if (!any) return;
-  const old = listVersions(id).slice(10);
+  const old = listVersions(id).slice(prefs.versionsKept);
   for (const v of old) await fsx.remove(notePath(id, `versions/${v}`));
 }
 

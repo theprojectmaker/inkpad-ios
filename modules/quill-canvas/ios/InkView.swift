@@ -38,16 +38,36 @@ static float noise(float2 p) {
   return mix(mix(hash21(i), hash21(i + float2(1, 0)), f.x), mix(hash21(i + float2(0, 1)), hash21(i + float2(1, 1)), f.x), f.y);
 }
 
+// Graphite on paper. The paper has a tooth (pits and peaks) fixed to the page, so the grain stays put
+// as you write over it. Pressing lightly only touches the peaks; pressing harder fills the pits too, and
+// the line gets darker. The edge of a line is ragged, not a clean outline.
+static float tooth(float2 q) {
+  float2 r = float2(0.8 * q.x - 0.6 * q.y, 0.6 * q.x + 0.8 * q.y);
+  float t = noise(q * 2.3) * 0.46 + noise(q * 5.3 + 11.0) * 0.28 + noise(float2(r.x * 0.8, r.y * 6.0) + 4.0) * 0.14 + noise(q * 11.0 + 31.0) * 0.12;
+  return clamp((t - 0.5) * 2.7 + 0.5, 0.0, 1.0);
+}
+
 fragment float4 inkF(Out in [[stage_in]]) {
   float a = in.c.a;
   if (in.g > 0.5) {
     float2 q = fmod(in.page, 2048.0);
-    // Two grids of small squares at different slants, each square its own strength.
-    float2 u = float2(0.82 * q.x - 0.57 * q.y, 0.57 * q.x + 0.82 * q.y) * 1.25;
-    float2 v = float2(0.26 * q.x + 0.97 * q.y, 0.97 * q.x - 0.26 * q.y) * 0.95;
-    float h1 = hash21(floor(u)), h2 = hash21(floor(v) + 17.0);
-    float fleck = max(step(0.42, h1) * (0.45 + 0.55 * h1), step(0.5, h2) * (0.4 + 0.6 * h2));
-    a *= fleck * 0.92 + 0.08 * noise(q * 2.6);
+    float e = clamp(abs(in.g - 2.0), 0.0, 1.0);          // 0 along the middle of the line, 1 at its rim
+    float press = clamp(a, 0.0, 1.0);
+    float t = tooth(q);
+    float thr = 1.0 - press * 0.96;                       // how much of the paper's tooth takes graphite
+    float cover = smoothstep(thr - 0.07, thr + 0.07, t);
+    // a few pits that never fill, even when pressed hard
+    cover *= 1.0 - 0.4 * smoothstep(0.80, 0.88, noise(q * 3.7 + 40.0)) * (1.0 - press * 0.5);
+    // ragged edge
+    float rag = e + (noise(q * 3.1 + 90.0) - 0.5) * 0.7 * smoothstep(0.2, 0.8, e);
+    cover *= 1.0 - smoothstep(0.62, 1.0, rag);
+    float deposit = mix(0.5, 0.97, press) * (0.7 + 0.3 * t);
+    float v = cover * deposit;
+    // zoomed far out the grain is finer than a pixel: settle to its average instead of shimmering
+    float px = max(length(dfdx(q)), length(dfdy(q)));
+    float avg = press * 0.9 * (1.0 - smoothstep(0.62, 1.0, e)) * mix(0.5, 0.97, press) * 0.85;
+    v = mix(v, avg, smoothstep(0.3, 0.85, px));
+    return float4(in.c.rgb * v, v);
   }
   return float4(in.c.rgb * a, a);
 }

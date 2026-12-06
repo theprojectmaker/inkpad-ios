@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
 
+import { prefs } from './prefs';
 import type { FavPen, PageSizeId, PaperColor, PaperStyle, PenType, ShapeKind } from './model';
 
 export type Sort = 'updated' | 'created' | 'title' | 'titleDesc' | 'updatedAsc' | 'createdAsc' | 'opened' | 'pages' | 'pagesAsc' | 'subject';
@@ -90,6 +91,18 @@ export type Settings = {
   confirmDelete?: boolean;   // ask before a note is deleted (on unless turned off)
   pageNumbers?: boolean;     // a page number under each page (off unless turned on)
   keepAwake?: boolean;       // the screen stays on while a note is open (off unless turned on)
+  driveFormat?: 'pdf' | 'quill' | 'both';   // what leaving a note sends to Google Drive (both unless changed)
+  driveWifiOnly?: boolean;   // Drive backups wait for Wi-Fi (on unless turned off)
+  autoBackup?: boolean;      // back up changed notes to Drive when the app goes to the background
+  trashDays?: number;        // days Recently Deleted keeps a note: 7, 30, 90, or 0 for forever (30 unless changed)
+  versionsKept?: number;     // earlier copies kept per note (10 unless changed)
+  cardSize?: 'small' | 'medium' | 'large';   // note cards in the library grid
+  cardInfo?: boolean;        // dates and page counts on note cards (on unless turned off)
+  titleStyle?: 'date' | 'untitled' | 'datetime';   // what a new note is called
+  yourName?: string;         // used in Home's greeting
+  showJumpBack?: boolean;    // the Jump back in card on Home (on unless turned off)
+  pencilTap?: 'system' | 'eraser' | 'last' | 'options';   // what the Apple Pencil double-tap does (the iPad's own setting unless changed)
+  textScale?: number;        // 0.9 / 1 / 1.12 / 1.25: how big text in lists and Settings is
 };
 export type InkTool = 'pen' | 'pencil' | 'marker' | 'eraser' | 'lasso' | 'text' | 'tape' | 'laser' | 'hand' | 'calligraphy' | 'comment' | 'measure' | 'compass' | 'shape' | 'brush';
 export type PenLine = 'even' | 'pressure' | 'dash' | 'dot';
@@ -120,6 +133,8 @@ export const DEFAULTS: Settings = {
   ],
   inkKind: 'pen', inkSize: 1, fingerDraws: false, smoothMove: true, penStyle: 'pen', textSizeIdx: 1,
   wifiOnlySync: true, haptics: true, reduceMotion: false, confirmDelete: true, pageNumbers: false, keepAwake: false,
+  driveFormat: 'both', driveWifiOnly: true, trashDays: 30, versionsKept: 10, cardSize: 'medium', cardInfo: true,
+  titleStyle: 'date', yourName: '', showJumpBack: true, pencilTap: 'system',
 };
 
 /** Settings > Reset: puts every preference back, but keeps your pens, favourites, templates and open tabs. */
@@ -148,6 +163,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [s, setS] = useState(DEFAULTS);
   ACCENT = /^#[0-9A-Fa-f]{6}$/.test(s.accent ?? '') ? s.accent! : '#007AFF';
   ICON = s.iconTint === 'accent' ? ACCENT : s.iconTint === 'black' ? '#111111' : '#3B4252';
+  prefs.trashDays = typeof s.trashDays === 'number' ? s.trashDays : 30;
+  prefs.versionsKept = Math.max(2, Math.min(60, s.versionsKept ?? 10));
   const [loaded, setLoaded] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 

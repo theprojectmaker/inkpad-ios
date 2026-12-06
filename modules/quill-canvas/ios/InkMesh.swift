@@ -17,6 +17,11 @@ struct Ribbon {
   let rgb: UInt32
   let z: Float
   let grain: Float
+  // Pencil lines carry how far across the line each corner sits (2 = middle, 1 and 3 = the two edges), so
+  // the shader can rough up the edge. 0 means not pencil.
+  private var gL: Float { grain > 0 ? 3 : 0 }
+  private var gC: Float { grain > 0 ? 2 : 0 }
+  private var gR: Float { grain > 0 ? 1 : 0 }
   private var started = false
   private var turning = false
   private var x: Float = 0, y: Float = 0, r: Float = 0, a: Float = 0
@@ -126,12 +131,12 @@ struct Ribbon {
   }
 
   private mutating func quad(toLX: Float, toLY: Float, toRX: Float, toRY: Float, c: UInt32, to out: inout [Vtx]) {
-    out.append(Vtx(x: lx, y: ly, z: z, c: pc, g: grain))
-    out.append(Vtx(x: rx, y: ry, z: z, c: pc, g: grain))
-    out.append(Vtx(x: toLX, y: toLY, z: z, c: c, g: grain))
-    out.append(Vtx(x: toLX, y: toLY, z: z, c: c, g: grain))
-    out.append(Vtx(x: rx, y: ry, z: z, c: pc, g: grain))
-    out.append(Vtx(x: toRX, y: toRY, z: z, c: c, g: grain))
+    out.append(Vtx(x: lx, y: ly, z: z, c: pc, g: gL))
+    out.append(Vtx(x: rx, y: ry, z: z, c: pc, g: gR))
+    out.append(Vtx(x: toLX, y: toLY, z: z, c: c, g: gL))
+    out.append(Vtx(x: toLX, y: toLY, z: z, c: c, g: gL))
+    out.append(Vtx(x: rx, y: ry, z: z, c: pc, g: gR))
+    out.append(Vtx(x: toRX, y: toRY, z: z, c: c, g: gR))
     lx = toLX; ly = toLY; rx = toRX; ry = toRY; pc = c
   }
 
@@ -147,9 +152,9 @@ struct Ribbon {
     for i in 1...n {
       let t = step * Float(i)
       let qx = x + r * cos(t), qy = y + r * sin(t)
-      out.append(Vtx(x: x, y: y, z: z, c: c, g: grain))
-      out.append(Vtx(x: px, y: py, z: z, c: c, g: grain))
-      out.append(Vtx(x: qx, y: qy, z: z, c: c, g: grain))
+      out.append(Vtx(x: x, y: y, z: z, c: c, g: gC))
+      out.append(Vtx(x: px, y: py, z: z, c: c, g: gL))
+      out.append(Vtx(x: qx, y: qy, z: z, c: c, g: gL))
       px = qx; py = qy
     }
   }
@@ -344,6 +349,7 @@ enum InkRaster {
 
   static func draw(_ s: InkStroke, in ctx: CGContext) {
     let mean = s.pts.reduce(Float(0)) { $0 + $1.a } / Float(max(1, s.pts.count))
+    if s.kind == .pencil { Graphite.draw(InkMesh.triangles(s), rgb: s.rgb, pressure: mean, in: ctx); return }
     fill(InkMesh.triangles(s), rgb: s.rgb, alpha: CGFloat(mean), in: ctx)
   }
 
@@ -363,5 +369,107 @@ enum InkRaster {
     fmt.scale = scale
     fmt.opaque = false
     return UIGraphicsImageRenderer(size: rect.size, format: fmt).image { draw(strokes, rect: rect, in: $0.cgContext) }
+  }
+}
+
+/// Pencil, crayon, charcoal and wax drawn with Core Graphics (pictures while pinching, thumbnails, PDFs):
+/// the stroke is cut out of a tile of paper grain, so it looks like the grain the GPU draws.
+enum Graphite {
+  private static let cell = 64          // the tile is this many points square and repeats
+  private static let ppp = 6            // pixels per point in the tile
+  private static let levels = 10
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var toothMap: [Float]?
+  nonisolated(unsafe) private static var tiles: [UInt64: UIImage] = [:]
+
+  private static func hash(_ x: Int, _ y: Int, _ m: Int) -> Float {
+    var h = UInt32(truncatingIfNeeded: (x % m + m) % m) &* 374761393 &+ UInt32(truncatingIfNeeded: (y % m + m) % m) &* 668265263
+    h = (h ^ (h >> 13)) &* 1274126177
+    return Float((h ^ (h >> 16)) & 0xFFFF) / 65535
+  }
+
+  /// Smooth value noise that repeats every `m` cells, so the tile joins up with itself.
+  private static func noise(_ x: Float, _ y: Float, _ m: Int) -> Float {
+    let ix = Int(floor(x)), iy = Int(floor(y))
+    var fx = x - Float(ix), fy = y - Float(iy)
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy)
+    let a = hash(ix, iy, m), b = hash(ix + 1, iy, m), c = hash(ix, iy + 1, m), d = hash(ix + 1, iy + 1, m)
+    return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy
+  }
+
+  private static func tooth() -> [Float] {
+    if let t = toothMap { return t }
+    let n = cell * ppp
+    var out = [Float](repeating: 0, count: n * n)
+    for py in 0..<n {
+      for px in 0..<n {
+        let qx = Float(px) / Float(ppp), qy = Float(py) / Float(ppp)
+        // every scale is a whole number of repeats across the tile (cell = 64 points)
+        let t = noise(qx * 2, qy * 2, 128) * 0.5 + noise(qx * 5, qy * 5, 320) * 0.3 + noise(qx * 10, qy * 10, 640) * 0.2
+        out[py * n + px] = max(0, min(1, (t - 0.5) * 2.7 + 0.5))
+      }
+    }
+    toothMap = out
+    return out
+  }
+
+  private static func tile(rgb: UInt32, level: Int) -> UIImage? {
+    let key = UInt64(rgb) << 8 | UInt64(level)
+    lock.lock(); defer { lock.unlock() }
+    if let t = tiles[key] { return t }
+    let n = cell * ppp
+    let map = tooth()
+    let press = Float(level) / Float(levels - 1)
+    let thr = 1 - press * 0.96
+    let r = Float(rgb & 255), g = Float(rgb >> 8 & 255), b = Float(rgb >> 16 & 255)
+    var px = [UInt8](repeating: 0, count: n * n * 4)
+    for i in 0..<(n * n) {
+      let t = map[i]
+      var c = max(0, min(1, (t - (thr - 0.07)) / 0.14)); c = c * c * (3 - 2 * c)
+      let a = c * (0.5 + 0.47 * press) * (0.7 + 0.3 * t)
+      px[i * 4] = UInt8(r * a); px[i * 4 + 1] = UInt8(g * a); px[i * 4 + 2] = UInt8(b * a); px[i * 4 + 3] = UInt8(a * 255)
+    }
+    guard let provider = CGDataProvider(data: Data(px) as CFData),
+          let img = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n * 4, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    else { return nil }
+    if tiles.count > 60 { tiles.removeAll() }
+    let ui = UIImage(cgImage: img, scale: CGFloat(ppp), orientation: .up)
+    tiles[key] = ui
+    return ui
+  }
+
+  static func draw(_ v: [Vtx], rgb: UInt32, pressure: Float, in ctx: CGContext) {
+    guard v.count >= 3 else { return }
+    let level = max(0, min(levels - 1, Int((pressure * Float(levels - 1)).rounded())))
+    guard let img = tile(rgb: rgb, level: level) else { InkRaster.fill(v, rgb: rgb, alpha: CGFloat(pressure), in: ctx); return }
+    ctx.saveGState()
+    ctx.beginPath()
+    var i = 0
+    while i + 2 < v.count {
+      let a = v[i], b = v[i + 1], c = v[i + 2]
+      let flip = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0
+      let (m, n) = flip ? (c, b) : (b, c)
+      ctx.move(to: CGPoint(x: CGFloat(a.x), y: CGFloat(a.y)))
+      ctx.addLine(to: CGPoint(x: CGFloat(m.x), y: CGFloat(m.y)))
+      ctx.addLine(to: CGPoint(x: CGFloat(n.x), y: CGFloat(n.y)))
+      ctx.closePath()
+      i += 3
+    }
+    ctx.clip(using: .winding)
+    let box = ctx.boundingBoxOfClipPath
+    if !box.isNull && !box.isInfinite && !box.isEmpty {
+      let c = CGFloat(cell)
+      UIGraphicsPushContext(ctx)
+      ctx.interpolationQuality = .none
+      var y = floor(box.minY / c) * c
+      while y < box.maxY {
+        var x = floor(box.minX / c) * c
+        while x < box.maxX { img.draw(in: CGRect(x: x, y: y, width: c, height: c)); x += c }
+        y += c
+      }
+      UIGraphicsPopContext()
+    }
+    ctx.restoreGState()
   }
 }
