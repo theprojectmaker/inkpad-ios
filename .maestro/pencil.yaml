@@ -1,0 +1,30 @@
+# The pencil's graphite grain, light and heavy strokes, then the rebuilt Settings pages.
+appId: com.solyapps.notes
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil: { visible: "Home", timeout: 60000 }
+- tapOn: { text: "Settings" }
+- tapOn: { text: "Pencil & Touch", optional: true }
+- extendedWaitUntil: { visible: "Draw with finger", timeout: 15000, optional: true }
+- tapOn: { text: "Draw with finger", optional: true }
+- takeScreenshot: p00-settings-pencil-touch
+- tapOn: { text: "Backup & Sync", optional: true }
+- waitForAnimationToEnd
+- takeScreenshot: p01-settings-backup
+- tapOn: { text: "Look & Home", optional: true }
+- takeScreenshot: p02-settings-look
+- tapOn: { text: "Back to notes" }
+- waitForAnimationToEnd
+- tapOn: { text: "New" }
+- tapOn: { text: "Note" }
+- extendedWaitUntil: { visible: "Back to notes", timeout: 20000 }
+- waitForAnimationToEnd
+- tapOn: { text: "Pencil", optional: true }
+- swipe: { start: "15%, 25%", end: "70%, 27%", duration: 900 }
+- swipe: { start: "15%, 31%", end: "70%, 29%", duration: 900 }
+- swipe: { start: "15%, 37%", end: "45%, 52%", duration: 900 }
+- swipe: { start: "45%, 37%", end: "75%, 52%", duration: 900 }
+- swipe: { start: "20%, 60%", end: "80%, 62%", duration: 700 }
+- swipe: { start: "20%, 62%", end: "80%, 60%", duration: 700 }
+- takeScreenshot: p03-pencil
