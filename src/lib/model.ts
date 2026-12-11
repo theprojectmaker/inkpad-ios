@@ -117,12 +117,45 @@ export type NoteMeta = {
   drive?: { id: string; at: number }; // its PDF in the Quill folder in Google Drive, and when it was saved
   backup?: { id: string; at: number }; // its editable .quill copy in Drive › Quill › Backups, and when it was sent
   ts?: number;           // when anything about it last changed (for iCloud sync)
+  last?: { page: number; at: number };  // the page it was left on
+  mark?: number;         // a bookmarked page (0-based)
 };
 
 /** A Classroom assignment a note was made for (so it can be handed in). */
 export type Homework = { key: string; courseId: string; id: string; course: string; title: string; link: string; due?: number };
 
-export type Folder = { id: string; name: string; color: string; created: number; ts?: number };
+export type Folder = { id: string; name: string; color: string; created: number; ts?: number; parent?: string | null; icon?: string };
+
+/** Every folder inside `id`, however deep. */
+export function folderDescendants(folders: Folder[], id: string): string[] {
+  const out: string[] = [];
+  const walk = (p: string) => { for (const f of folders) if (f.parent === p && !out.includes(f.id)) { out.push(f.id); walk(f.id); } };
+  walk(id);
+  return out;
+}
+/** Folders in tree order (a subject, then what is inside it), with how deep each one is. */
+export function folderTree(folders: Folder[]): { f: Folder; depth: number }[] {
+  const ids = new Set(folders.map((f) => f.id));
+  const by = (a: Folder, b: Folder) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  const out: { f: Folder; depth: number }[] = [];
+  const seen = new Set<string>();
+  const walk = (parent: string | null, depth: number) => {
+    for (const f of folders.filter((x) => (x.parent && ids.has(x.parent) ? x.parent : null) === parent).sort(by)) {
+      if (seen.has(f.id)) continue;
+      seen.add(f.id); out.push({ f, depth }); walk(f.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
+/** "Biology › Unit 1 › Cells". */
+export function folderPath(folders: Folder[], id: string | null | undefined): string {
+  const names: string[] = [];
+  let cur = folders.find((f) => f.id === id);
+  for (let i = 0; cur && i < 12; i++) { names.unshift(cur.name); const pid: string | null | undefined = cur.parent; cur = pid ? folders.find((f) => f.id === pid) : undefined; }
+  return names.join(' › ');
+}
+export const FOLDER_ICONS = ['📘', '🧪', '📐', '🌍', '🎨', '🎵', '💻', '📝', '⚽', '🧠', '🗣️', '⭐'];
 
 /** gone: what was deleted and when, so an older copy in iCloud doesn't bring it back. */
 export type Library = { v: 1; folders: Folder[]; notes: NoteMeta[]; gone?: Record<string, number> };

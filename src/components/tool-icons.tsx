@@ -68,13 +68,17 @@ function pathOf(name: string) {
   return parsed.get(name)!;
 }
 
-export const ToolIcon = memo(function ToolIcon({ name, size = 20, color = '#3B4252', weight = 1.6 }: { name: string; size?: number; color?: string; weight?: number }) {
+/** Icons whose outline holds a body: it gets a soft tint of the icon's colour, so the set reads as solid objects, not wire. */
+const BODIED = new Set(['pen', 'pencil', 'highlighter', 'eraser', 'calligraphy', 'brush', 'tape', 'measure', 'comment', 'media', 'play', 'mic', 'timer', 'scratch', 'present', 'ai', 'pages', 'tabs', 'lasso', 'diamond', 'star', 'rect', 'ellipse', 'triangle', 'righttri', 'hexagon', 'parallelogram', 'flag', 'more', 'zoom', 'find', 'laser', 'share', 'settings']);
+
+export const ToolIcon = memo(function ToolIcon({ name, size = 20, color = '#3B4252', weight = 1.75 }: { name: string; size?: number; color?: string; weight?: number }) {
   const path = pathOf(name);
   const k = size / 24;
   const transform = useMemo(() => [{ scale: k }], [k]);
   if (!path) return <View style={{ width: size, height: size }} />;
   return (
     <Canvas style={{ width: size, height: size }} pointerEvents="none">
+      {BODIED.has(name) ? <Path path={path} style="fill" color={color} opacity={0.13} transform={transform} /> : null}
       <Path path={path} style="stroke" strokeWidth={weight} strokeCap="round" strokeJoin="round" color={color} transform={transform} />
     </Canvas>
   );

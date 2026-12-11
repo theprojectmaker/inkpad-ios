@@ -51,12 +51,12 @@ const SHAPES = [
 ] as const;
 
 /** One scale for every writing tool: 1 is a hairline, 12 is as wide as a highlighter (in page points). */
-export const inkWidth = (n: number) => 0.5 + 0.2 * Math.pow(Math.max(1, Math.min(12, n)), 1.9);
+export const inkWidth = (n: number) => 0.4 + 0.14 * Math.pow(Math.max(1, Math.min(12, n)), 1.85);
 
 /** The width a 1-12 size means for a tool, in page points. */
 export function widthOf(id: string, n: number): number {
   switch (id) {
-    case 'marker': return 4 + inkWidth(n) * 1.35;
+    case 'marker': return 4 + inkWidth(n) * 1.6;
     case 'eraser': return 4 + n * 4.5;
     case 'tape': return 12 + n * 3;
     default: return inkWidth(n);

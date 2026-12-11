@@ -17,7 +17,7 @@ import { dailyTitle, parseTags, streakOf, tagCounts, tagLine } from '@/lib/extra
 import { ConfirmSheet, Icon, IconButton, MenuSheet, PromptSheet, useToast } from '@/components/ui';
 import { fsx } from '@/lib/fsx';
 import { useLibrary } from '@/lib/library';
-import { type NoteMeta, type PageSizeId, type PaperColor, type PaperStyle, uid } from '@/lib/model';
+import { FOLDER_COLORS, FOLDER_ICONS, folderDescendants, folderPath, folderTree, type NoteMeta, type PageSizeId, type PaperColor, type PaperStyle, uid } from '@/lib/model';
 import { imagePages, notePath, pdfPages, scanPages } from '@/lib/noteio';
 import { importQuillFile, isQuillName, QUILL_UTI, readQuillFromUri } from '@/lib/quillfile';
 import { canScan, scanEnhanced, scanToCleanCopy } from '@/lib/scan';
@@ -86,7 +86,7 @@ export default function LibraryScreen() {
 
   const [filter, setFilter] = useState<Filter>({ kind: 'home' });
   const [q, setQ] = useState('');
-  const [sheet, setSheet] = useState<null | 'home' | 'new' | 'scan' | 'note' | 'move' | 'rename' | 'delete' | 'newFolder' | 'folder' | 'renameFolder' | 'deleteFolder' | 'paper' | 'sort' | 'tags' | 'label' | 'bulkMove' | 'bulkLabel' | 'trashNote' | 'purge' | 'purgeAll'>(null);
+  const [sheet, setSheet] = useState<null | 'home' | 'new' | 'scan' | 'note' | 'move' | 'rename' | 'delete' | 'newFolder' | 'newSub' | 'moveFolder' | 'folderColor' | 'folderIcon' | 'tagPick' | 'folder' | 'renameFolder' | 'deleteFolder' | 'paper' | 'sort' | 'tags' | 'label' | 'bulkMove' | 'bulkLabel' | 'trashNote' | 'purge' | 'purgeAll'>(null);
   const [target, setTarget] = useState<NoteMeta | null>(null);
   // Choosing several notes at once: null when not choosing.
   const [picked, setPicked] = useState<string[] | null>(null);
@@ -106,7 +106,7 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
   const notes = useMemo(() => {
     let list = filter.kind === 'trash' ? lib.lib.notes.filter((n) => n.trashed) : lib.lib.notes.filter((n) => !n.trashed);
     if (filter.kind === 'fav') list = list.filter((n) => n.fav);
-    else if (filter.kind === 'folder') list = list.filter((n) => n.folderId === filter.id);
+    else if (filter.kind === 'folder') { const inside = new Set([filter.id, ...folderDescendants(lib.lib.folders, filter.id)]); list = list.filter((n) => n.folderId != null && inside.has(n.folderId)); }
     else if (filter.kind === 'unfiled') list = list.filter((n) => !n.folderId);
     else if (filter.kind === 'tag') list = list.filter((n) => n.tags?.includes(filter.tag));
     else if (filter.kind === 'smart') {
@@ -413,11 +413,11 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
     </Pressable>
   );
 
-  const sideRow = (label: string, on: boolean, onPress: () => void, opts: { icon?: string; color?: string; count?: number; onLongPress?: () => void; drop?: string }) => (
+  const sideRow = (label: string, on: boolean, onPress: () => void, opts: { icon?: string; color?: string; count?: number; onLongPress?: () => void; drop?: string; depth?: number; emoji?: string }) => (
     <Pressable key={label + (opts.color ?? '')} ref={opts.drop ? dropRef(opts.drop) : undefined} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} onLongPress={opts.onLongPress} delayLongPress={350}
-      style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, height: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1.5, borderColor: 'transparent', backgroundColor: on ? (t.dark ? t.card : '#E6E8ED') : pressed ? t.chip : 'transparent',
+      style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, height: 42, paddingLeft: 12 + (opts.depth ?? 0) * 18, paddingRight: 12, borderRadius: 10, borderWidth: 1.5, borderColor: 'transparent', backgroundColor: on ? (t.dark ? t.card : '#E6E8ED') : pressed ? t.chip : 'transparent',
       }, opts.drop ? hoverLook(opts.drop) : null]}>
-      {opts.color ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: opts.color, marginHorizontal: 4 }} />
+      {opts.emoji ? <Text style={{ fontSize: 16, width: 18, textAlign: 'center' }}>{opts.emoji}</Text> : opts.color ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: opts.color, marginHorizontal: 4 }} />
         : <Icon name={opts.icon ?? 'doc'} size={18} color={t.text} />}
       <Text numberOfLines={1} style={{ flex: 1, color: t.text, fontSize: 15.5, fontWeight: on ? '600' : '400' }}>{label}</Text>
     </Pressable>
@@ -503,7 +503,7 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
   );
 
   const target2 = target ? lib.lib.notes.find((n) => n.id === target.id) ?? null : null;
-  const count = (fid: string) => live.filter((n) => n.folderId === fid).length;
+  const count = (fid: string) => { const inside = new Set([fid, ...folderDescendants(lib.lib.folders, fid)]); return live.filter((n) => n.folderId != null && inside.has(n.folderId)).length; };
 
   return (
     <View ref={rootRef} collapsable={false} style={{ flex: 1, flexDirection: 'row', backgroundColor: t.bg }}
@@ -545,8 +545,8 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
               <IconButton name="plus" label="New subject" onPress={() => setSheet('newFolder')} />
             </View>
             {lib.lib.folders.length === 0 ? <Text style={{ color: t.faint, fontSize: 13.5, paddingHorizontal: 12, paddingVertical: 6 }}>Tap + to make a subject, then drag notes onto it.</Text> : null}
-            {lib.lib.folders.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).map((f) => sideRow(f.name, filter.kind === 'folder' && filter.id === f.id, () => setFilter({ kind: 'folder', id: f.id }),
-              { color: f.color, count: count(f.id), drop: f.id, onLongPress: () => { setFolderTarget(f.id); setSheet('folder'); } }))}
+            {folderTree(lib.lib.folders).map(({ f, depth }) => sideRow(f.name, filter.kind === 'folder' && filter.id === f.id, () => setFilter({ kind: 'folder', id: f.id }),
+              { color: f.color, emoji: f.icon, depth, count: count(f.id), drop: f.id, onLongPress: () => { setFolderTarget(f.id); setSheet('folder'); } }))}
             {lib.lib.folders.length && live.some((x) => !x.folderId) ? sideRow('No subject', filter.kind === 'unfiled', () => setFilter({ kind: 'unfiled' }), { icon: 'tray', count: live.filter((x) => !x.folderId).length }) : null}
             {tags.length ? (
               <>
@@ -585,11 +585,25 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
             {chip('Home', filter.kind === 'home', () => setFilter({ kind: 'home' }))}
             {chip('Notes', filter.kind === 'all', () => setFilter({ kind: 'all' }), undefined, undefined, NONE)}
             {chip('Favorites', filter.kind === 'fav', () => setFilter({ kind: 'fav' }))}
-            {lib.lib.folders.map((f) => chip(f.name, filter.kind === 'folder' && filter.id === f.id, () => setFilter({ kind: 'folder', id: f.id }), f.color, () => { setFolderTarget(f.id); setSheet('folder'); }, f.id))}
+            {folderTree(lib.lib.folders).map(({ f }) => f).map((f) => chip((f.icon ? f.icon + ' ' : '') + folderPath(lib.lib.folders, f.id), filter.kind === 'folder' && filter.id === f.id, () => setFilter({ kind: 'folder', id: f.id }), f.color, () => { setFolderTarget(f.id); setSheet('folder'); }, f.id))}
             {chip('+ Subject', false, () => setSheet('newFolder'))}
             {chip('Recently Deleted', filter.kind === 'trash', () => setFilter({ kind: 'trash' }))}
           </ScrollView>
         ) : null}
+        {filter.kind === 'folder' ? (() => {
+          // Inside a subject: its units and topics, one tap away, and the way back up.
+          const here = folderOf(filter.id);
+          const kids = lib.lib.folders.filter((f) => f.parent === filter.id).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+          const up = here?.parent ? folderOf(here.parent) : undefined;
+          return (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0, height: 46 }} contentContainerStyle={{ paddingHorizontal: pad, gap: 8, alignItems: 'center' }}>
+              {up ? chip('‹ ' + up.name, false, () => setFilter({ kind: 'folder', id: up.id })) : null}
+              {kids.map((f) => chip((f.icon ? f.icon + ' ' : '') + f.name + `  ${count(f.id)}`, false, () => setFilter({ kind: 'folder', id: f.id }), f.color, () => { setFolderTarget(f.id); setSheet('folder'); }, f.id))}
+              {chip('+ New inside', false, () => { setFolderTarget(filter.id); setSheet('newSub'); })}
+              {chip('Edit subject', false, () => { setFolderTarget(filter.id); setSheet('folder'); })}
+            </ScrollView>
+          );
+        })() : null}
         <View style={{ height: 3, marginHorizontal: pad }}>
           <WorkingBar on={working} color={t.accent} track={t.accent + '22'} still={still} />
         </View>
@@ -710,7 +724,7 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
       ) : null}
       <MenuSheet visible={sheet === 'bulkMove'} onClose={() => setSheet(null)} title={`Move ${picked?.length ?? 0} to`} items={[
         { label: 'No subject', icon: 'tray', onPress: () => { bulk((x) => lib.updateNote(x, { folderId: null })); setPicked(null); } },
-        ...lib.lib.folders.map((f) => ({ label: f.name, icon: 'folder', onPress: () => { bulk((x) => lib.updateNote(x, { folderId: f.id })); setPicked(null); } })),
+        ...folderTree(lib.lib.folders).map(({ f }) => ({ label: folderPath(lib.lib.folders, f.id), icon: 'folder', onPress: () => { bulk((x) => lib.updateNote(x, { folderId: f.id })); setPicked(null); } })),
       ]} />
       <MenuSheet visible={sheet === 'bulkLabel'} onClose={() => setSheet(null)} title="Colour label" items={[
         { label: 'None', icon: 'circle', onPress: () => { bulk((x) => lib.updateNote(x, { label: undefined })); setPicked(null); } },
@@ -746,7 +760,7 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
         { label: target2.fav ? 'Remove from Favorites' : 'Add to Favorites', icon: target2.fav ? 'star.fill' : 'star', onPress: () => lib.updateNote(target2.id, { fav: !target2.fav }) },
         { label: 'Select notes', icon: 'checkmark.circle', onPress: () => setPicked([target2.id]) },
         { label: 'Colour label', icon: 'circle.fill', onPress: () => setSheet('label') },
-        { label: 'Tags…', sub: tagLine(target2.tags) || undefined, icon: 'tag', onPress: () => setSheet('tags') },
+        { label: 'Tags…', sub: tagLine(target2.tags) || undefined, icon: 'tag', onPress: () => setSheet('tagPick') },
         { label: target2.pin ? 'Unpin from the top' : 'Pin to the top', icon: target2.pin ? 'pin.slash' : 'pin', onPress: () => lib.updateNote(target2.id, { pin: !target2.pin }) },
         { label: 'Move to subject…', icon: 'folder', onPress: () => setSheet('move') },
         { label: 'Duplicate', icon: 'doc.on.doc', onPress: async () => { try { toast((await lib.duplicateNote(target2.id)) ? 'Duplicated' : "Couldn't duplicate that note."); } catch { toast("Couldn't duplicate that note."); } } },
@@ -788,17 +802,43 @@ ${(n.tags ?? []).map((x) => '#' + x).join(' ')}`.toLowerCase()])), [lib.lib.note
         onSubmit={(v) => { if (target2 && v.trim()) lib.updateNote(target2.id, { title: v.trim() }); setSheet(null); }} />
       <MenuSheet visible={sheet === 'move'} onClose={() => setSheet(null)} title="Move to" items={[
         { label: 'No subject', icon: 'doc', checked: !target2?.folderId, onPress: () => target2 && lib.updateNote(target2.id, { folderId: null }) },
-        ...lib.lib.folders.map((f) => ({ label: f.name, icon: 'folder', checked: target2?.folderId === f.id, onPress: () => target2 && lib.updateNote(target2.id, { folderId: f.id }) })),
+        ...folderTree(lib.lib.folders).map(({ f }) => ({ label: folderPath(lib.lib.folders, f.id), icon: 'folder', checked: target2?.folderId === f.id, onPress: () => target2 && lib.updateNote(target2.id, { folderId: f.id }) })),
       ]} />
       <ConfirmSheet visible={sheet === 'delete'} title={`Delete "${target2?.title ?? ''}"?`} message="It moves to Recently Deleted for 30 days." onCancel={() => setSheet(null)}
         onConfirm={() => { setSheet(null); if (target2) lib.trashNote(target2.id); }} />
 
       <PromptSheet visible={sheet === 'newFolder'} title="New subject" placeholder="e.g. Biology" confirm="Add" onCancel={() => setSheet(null)}
         onSubmit={(v) => { if (v.trim()) lib.addFolder(v.trim()); setSheet(null); }} />
-      <MenuSheet visible={sheet === 'folder'} onClose={() => setSheet(null)} title={folderOf(folderTarget)?.name} items={[
+      <MenuSheet visible={sheet === 'folder'} onClose={() => setSheet(null)} title={folderPath(lib.lib.folders, folderTarget)} items={[
+        { label: 'New subject inside', sub: 'For a unit or topic', icon: 'folder.badge.plus', onPress: () => setSheet('newSub') },
         { label: 'Rename subject', icon: 'pencil', onPress: () => setSheet('renameFolder') },
+        { label: 'Colour', icon: 'paintpalette', onPress: () => setSheet('folderColor') },
+        { label: 'Icon', sub: folderOf(folderTarget)?.icon ?? 'None', icon: 'face.smiling', onPress: () => setSheet('folderIcon') },
+        { label: 'Move into another subject…', icon: 'folder', onPress: () => setSheet('moveFolder') },
         { label: 'Delete subject', icon: 'trash', danger: true, onPress: () => setSheet('deleteFolder') },
       ]} />
+      <PromptSheet visible={sheet === 'newSub'} title={`New subject inside ${folderOf(folderTarget)?.name ?? ''}`} placeholder="e.g. Unit 1: Cells" confirm="Add" onCancel={() => setSheet(null)}
+        onSubmit={(v) => { if (v.trim() && folderTarget) { const id = lib.addFolder(v.trim(), folderOf(folderTarget)?.color, folderTarget); setFilter({ kind: 'folder', id }); } setSheet(null); }} />
+      <MenuSheet visible={sheet === 'moveFolder'} onClose={() => setSheet(null)} title="Move into" items={(() => {
+        const bad = new Set(folderTarget ? [folderTarget, ...folderDescendants(lib.lib.folders, folderTarget)] : []);
+        return [
+          { label: 'Top level', icon: 'tray', checked: !folderOf(folderTarget)?.parent, onPress: () => folderTarget && lib.updateFolder(folderTarget, { parent: null }) },
+          ...folderTree(lib.lib.folders).filter(({ f }) => !bad.has(f.id)).map(({ f }) => ({ label: folderPath(lib.lib.folders, f.id), icon: 'folder', checked: folderOf(folderTarget)?.parent === f.id, onPress: () => folderTarget && lib.updateFolder(folderTarget, { parent: f.id }) })),
+        ];
+      })()} />
+      <MenuSheet visible={sheet === 'folderColor'} onClose={() => setSheet(null)} title="Colour" items={FOLDER_COLORS.map((c, i) => ({ label: ['Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink', 'Grey'][i] ?? 'Colour ' + (i + 1), icon: 'circle.fill', checked: folderOf(folderTarget)?.color === c, onPress: () => folderTarget && lib.updateFolder(folderTarget, { color: c }) }))} />
+      <MenuSheet visible={sheet === 'folderIcon'} onClose={() => setSheet(null)} title="Icon" items={[
+        { label: 'None (colour dot)', checked: !folderOf(folderTarget)?.icon, onPress: () => folderTarget && lib.updateFolder(folderTarget, { icon: undefined }) },
+        ...FOLDER_ICONS.map((e) => ({ label: e, checked: folderOf(folderTarget)?.icon === e, onPress: () => folderTarget && lib.updateFolder(folderTarget, { icon: e }) })),
+      ]} />
+      <MenuSheet visible={sheet === 'tagPick'} onClose={() => setSheet(null)} title="Tags" items={(() => {
+        const have = target2?.tags ?? [];
+        const all = [...new Set([...have, ...tags.map((x) => x.tag), 'exam', 'homework', 'important', 'review', 'project', 'lab', 'summary', 'to-do', 'formulas', 'vocab'])].slice(0, 22);
+        return [
+          ...all.map((tg) => ({ label: '#' + tg, icon: 'tag', checked: have.includes(tg), onPress: () => { if (target2) { lib.updateNote(target2.id, { tags: have.includes(tg) ? have.filter((x) => x !== tg) : [...have, tg] }); setTimeout(() => setSheet('tagPick'), 60); } } })),
+          { label: 'Type your own…', icon: 'pencil', group: 1, onPress: () => setSheet('tags') },
+        ];
+      })()} />
       <PromptSheet visible={sheet === 'renameFolder'} title="Rename subject" initial={folderOf(folderTarget)?.name ?? ''} onCancel={() => setSheet(null)}
         onSubmit={(v) => { if (folderTarget && v.trim()) lib.updateFolder(folderTarget, { name: v.trim() }); setSheet(null); }} />
       <ConfirmSheet visible={sheet === 'deleteFolder'} title={`Delete subject "${folderOf(folderTarget)?.name ?? ''}"?`} message="Its notes are kept." onCancel={() => setSheet(null)}

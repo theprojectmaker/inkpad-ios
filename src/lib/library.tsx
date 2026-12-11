@@ -11,7 +11,7 @@ import { deleteNoteFiles, duplicateDoc, LIB_PATH, loadDoc, makeCover, saveDoc } 
 type Ctx = {
   lib: Library;
   ready: boolean;
-  addFolder: (name: string, color?: string) => string;
+  addFolder: (name: string, color?: string, parent?: string | null) => string;
   updateFolder: (id: string, patch: Partial<Folder>) => void;
   removeFolder: (id: string) => void;
   createNote: (opts: { folderId: string | null; title?: string; kind: NoteKind; paper?: { style: PaperStyle; color: PaperColor; size?: PageSizeId }; pages?: Page[]; id?: string }) => Promise<string>;
@@ -118,9 +118,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, [ready, commit]);
 
-  const addFolder = useCallback((name: string, color?: string) => {
+  const addFolder = useCallback((name: string, color?: string, parent?: string | null) => {
     const id = uid('f');
-    commit((l) => ({ ...l, folders: [...l.folders, { id, name: name.trim() || 'Untitled', color: color ?? FOLDER_COLORS[l.folders.length % FOLDER_COLORS.length], created: Date.now() }] }));
+    commit((l) => ({ ...l, folders: [...l.folders, { id, name: name.trim() || 'Untitled', color: color ?? FOLDER_COLORS[l.folders.length % FOLDER_COLORS.length], created: Date.now(), ...(parent ? { parent } : {}) }] }));
     return id;
   }, [commit]);
 
@@ -130,7 +130,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
 
   const removeFolder = useCallback((id: string) => {
     // Notes in it are kept and become Unfiled.
-    commit((l) => ({ ...l, folders: l.folders.filter((f) => f.id !== id), notes: l.notes.map((n) => (n.folderId === id ? { ...n, folderId: null } : n)) }));
+    commit((l) => ({ ...l, folders: l.folders.filter((f) => f.id !== id).map((f) => (f.parent === id ? { ...f, parent: l.folders.find((x) => x.id === id)?.parent ?? null } : f)), notes: l.notes.map((n) => (n.folderId === id ? { ...n, folderId: null } : n)) }));
   }, [commit]);
 
   const createNote: Ctx['createNote'] = useCallback(async (o) => {

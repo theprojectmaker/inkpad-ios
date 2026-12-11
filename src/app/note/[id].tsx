@@ -138,6 +138,7 @@ export default function Editor() {
   const [calc, setCalc] = useState(false);       // Desmos beside the page (kept loaded once opened)
   const [calcLoaded, setCalcLoaded] = useState(false);
   const [page, setPage] = useState({ page: 0, count: 1 });
+  const hop = useRef<{ from: number | null }>({ from: null });   // where the bookmark button last jumped from
   const [ver, setVer] = useState(0);            // bumps when ink changes (page thumbnails redraw)
   const [delPage, setDelPage] = useState<number | null>(null);
   const [handInPdf, setHandInPdf] = useState<{ path: string; title: string } | null>(null);
@@ -216,6 +217,9 @@ export default function Editor() {
       if (!d) { toast("This note couldn't be opened."); router.back(); return; }
       if (!fsx.exists(notePath(id, DRAWING))) setLegacy(legacyInk(d));
       setDoc(d);
+      // Back where it was left, so there is no scrolling down to find the place.
+      const back = lib.meta(id)?.last?.page;
+      if (back && back > 0 && back < d.pages.length) setTimeout(() => { if (live) canvas.current?.scrollToPage(back); }, 700);
       // Opening a note that's due counts as reviewing it; the next review is further out.
       const m = lib.meta(id);
       const patch: Partial<NoteMeta> = { opened: Date.now() };
@@ -744,6 +748,32 @@ export default function Editor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [record, doc]);
   useEffect(() => { if (!focus) setPresent(false); }, [focus]);
+  // The page the note was left on is remembered (a moment after you stop moving).
+  useEffect(() => {
+    if (!doc || page.page === (lib.meta(id)?.last?.page ?? 0)) return;
+    const t = setTimeout(() => lib.updateNote(id, { last: { page: page.page, at: Date.now() } }), 1500);
+    return () => clearTimeout(t);
+  }, [page.page, doc, id, lib]);
+
+  // The bookmark button: first press marks this page. After that a press jumps to the mark; a press on the
+  // mark goes back to where you came from, so two pages can be flipped between.
+  const mark = meta?.mark;
+  const bookmark = () => {
+    if (mark == null || mark >= page.count) {
+      lib.updateNote(id, { mark: page.page });
+      toast(`Page ${page.page + 1} bookmarked`);
+      return;
+    }
+    if (page.page === mark) {
+      const back = hop.current.from;
+      if (back != null && back < page.count) { canvas.current?.scrollToPage(back); hop.current.from = mark; }
+      else toast(`This is your bookmark (page ${mark + 1}). Scroll elsewhere, then tap to come back.`);
+      return;
+    }
+    hop.current.from = page.page;
+    canvas.current?.scrollToPage(mark);
+  };
+  const clearMark = () => { lib.updateNote(id, { mark: undefined }); hop.current.from = null; toast('Bookmark removed'); };
   const curPageId = doc?.pages[page.page]?.id;
   const flagged = !!(curPageId && meta?.flags?.includes(curPageId));
   const flaggedPages = (doc?.pages ?? []).map((p, i) => ({ p, i })).filter(({ p }) => meta?.flags?.includes(p.id));
@@ -932,7 +962,12 @@ export default function Editor() {
               onDrawingChange={onChange} onPageChange={(e) => setPage(e.nativeEvent)} />
           ) : <View style={{ flex: 1, backgroundColor: '#ECECEE' }} />}
           {page.count > 1 || doc?.pages.length ? (
-            <View pointerEvents="box-none" style={{ position: 'absolute', right: 12, bottom: audioOpen ? 80 : 16 }}>
+            <View pointerEvents="box-none" style={{ position: 'absolute', right: 12, bottom: audioOpen ? 80 : 16, alignItems: 'center', gap: 10 }}>
+              <Pressable accessibilityLabel={mark == null ? 'Bookmark this page' : page.page === mark ? 'Go back from the bookmark' : 'Jump to the bookmark'} onPress={bookmark} onLongPress={mark != null ? clearMark : undefined} delayLongPress={450}
+                style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: mark != null ? '#0A66F0' : '#fff', opacity: pressed ? 0.8 : 1, shadowColor: '#000', shadowOpacity: 0.16, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } })}>
+                <Icon name={mark != null ? 'bookmark.fill' : 'bookmark'} size={17} color={mark != null ? '#fff' : ink()} />
+                {mark != null ? <Text style={{ position: 'absolute', bottom: 3, color: '#fff', fontSize: 8, fontWeight: '800' }}>{mark + 1}</Text> : null}
+              </Pressable>
               <View style={{ width: 30, borderRadius: 11, backgroundColor: '#fff', alignItems: 'center', paddingVertical: 4, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } }}>
                 {flagged ? <Icon name="flag.fill" size={11} color="#F59E0B" /> : null}
                 <Pressable accessibilityLabel="Previous page" hitSlop={8} onPress={() => canvas.current?.scrollToPage(Math.max(0, page.page - 1))} style={{ padding: 5 }}><ToolIcon name="up" size={13} /></Pressable>
